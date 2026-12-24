@@ -214,7 +214,7 @@ func (t *requestTrace) finish(usage map[string]int, err error) {
 		t.entry.Error = message
 	}
 	if err := appendRequestLog(t.entry); err != nil {
-		log.Printf("mistral-bridge: %v", err)
+		log.Printf("%s: %v", pluginID, err)
 	}
 }
 

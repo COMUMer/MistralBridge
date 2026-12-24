@@ -92,7 +92,7 @@ func TestNativeParsePreservesPolicyAndStandaloneKey(t *testing.T) {
 func TestNativeManagedNameAndLegacyRefresh(t *testing.T) {
 	isolatedState(t)
 	state.Keys = []apiKey{{ID: "one", Label: "Studio2", Enabled: true, Secret: "not-a-display-name"}}
-	storage := []byte(`{"type":"mistral-bridge","bridge_key_id":"one","label":"Studio2"}`)
+	storage := []byte(`{"type":"mistral-bridge-comum","bridge_key_id":"one","label":"Studio2"}`)
 	raw, _ := json.Marshal(nativeAuthRequest{Provider: pluginID, FileName: nativeAuthFile("one"), RawJSON: storage})
 	reply, err := parseNativeAuth(raw)
 	if err != nil {

@@ -26,7 +26,7 @@ class ArtifactTests(unittest.TestCase):
             linux_arm64 = platforms["linux", "arm64"]
             self.assertEqual(linux_arm64["runner"], "ubuntu-22.04-arm")
             self.assertEqual(linux_arm64["cc"], "gcc")
-            self.assertEqual(linux_arm64["library"], "mistral-bridge.so")
+            self.assertEqual(linux_arm64["library"], "mistral-bridge-comum.so")
             self.assertEqual(linux_arm64["cflags"], "-O2 -g -march=armv8-a")
             self.assertEqual(platforms["linux", "amd64"]["cflags"], "-O2 -g -march=x86-64")
 
@@ -62,23 +62,23 @@ class ArtifactTests(unittest.TestCase):
                 self.assertEqual(digest, hashlib.sha256((output / name).read_bytes()).hexdigest())
             (output / "checksums.txt").write_text(checksums, encoding="utf-8")
             self.assertEqual(artifacts.checksum_content("1.2.3", output), checksums)
-            (output / "mistral-bridge_1.2.3_linux_arm64.zip").unlink()
-            with self.assertRaisesRegex(ValueError, "Missing:.*mistral-bridge_1.2.3_linux_arm64.zip"):
+            (output / "mistral-bridge-comum_1.2.3_linux_arm64.zip").unlink()
+            with self.assertRaisesRegex(ValueError, "Missing:.*mistral-bridge-comum_1.2.3_linux_arm64.zip"):
                 artifacts.checksum_content("1.2.3", output)
 
     def test_invalid_zip_layouts_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / "test.zip"
-            for names in (("nested/mistral-bridge.so",), ("../mistral-bridge.so",),
-                          ("/mistral-bridge.so",), ("other.so",),
-                          ("mistral-bridge.so", "extra.so"), ("mistral-bridge.so", "mistral-bridge.h")):
+            for names in (("nested/mistral-bridge-comum.so",), ("../mistral-bridge-comum.so",),
+                          ("/mistral-bridge-comum.so",), ("other.so",),
+                          ("mistral-bridge-comum.so", "extra.so"), ("mistral-bridge-comum.so", "mistral-bridge-comum.h")):
                 with self.subTest(names=names):
                     with zipfile.ZipFile(archive, "w") as packaged:
                         for name in names:
                             packaged.writestr(name, b"binary")
                     with self.assertRaises(ValueError):
                         artifacts.verify_archive(archive, "linux")
-            link = zipfile.ZipInfo("mistral-bridge.so")
+            link = zipfile.ZipInfo("mistral-bridge-comum.so")
             link.create_system = 3
             link.external_attr = 0o120777 << 16
             with zipfile.ZipFile(archive, "w") as packaged:

@@ -28,10 +28,10 @@ def run(args):
     check_plugin(library, args.version)
     auths = root / "auths"
     plugins = auths / "plugins/linux/amd64"
-    data = auths / "plugin-data/mistral-bridge"
+    data = auths / "plugin-data/mistral-bridge-comum"
     plugins.mkdir(parents=True)
     data.mkdir(parents=True)
-    shutil.copy2(library, plugins / "mistral-bridge.so")
+    shutil.copy2(library, plugins / "mistral-bridge-comum.so")
     captures = []
     arrival_times = []
     capture_lock = threading.Lock()
@@ -87,7 +87,7 @@ def run(args):
         "routing": {"strategy": "weighted-round-robin", "retry": {"request-retry": 0, "max-retry-interval": 0}, "cooldown": {"transient-error-cooldown-seconds": 2}},
         "api-keys": {"openai-compatibility": [{"name": "mock-other-provider", "base-url": f"http://127.0.0.1:{mock.server_port}/v1", "keys": [{"api-key": "mock-other"}], "models": [{"name": "shared-upstream", "alias": "shared"}]}]},
         "management": {"allow-remote": False, "secret-key": "rate-limit-test-management", "disable-control-panel": True},
-        "plugins": {"enabled": True, "dir": "/root/.cli-proxy-api/plugins", "configs": {"mistral-bridge": {"enabled": True}}},
+        "plugins": {"enabled": True, "dir": "/root/.cli-proxy-api/plugins", "configs": {"mistral-bridge-comum": {"enabled": True}}},
     }
     config_path = root / "config.yaml"
     config_path.write_text(json.dumps(config), encoding="utf-8")
@@ -143,16 +143,16 @@ def run(args):
             assert status == 200, f"{path}: {status} {raw[:300]!r}"
             return json.loads(raw)
 
-        native = [f for f in api("/v0/management/auth-files")["files"] if f.get("provider") == "mistral-bridge"]
+        native = [f for f in api("/v0/management/auth-files")["files"] if f.get("provider") == "mistral-bridge-comum"]
         assert len(native) == 2, native
-        names = {key: "mistral-bridge-" + hashlib.sha256(key.encode()).hexdigest()[:32] + ".json" for key in ["one", "two"]}
+        names = {key: "mistral-bridge-comum-" + hashlib.sha256(key.encode()).hexdigest()[:32] + ".json" for key in ["one", "two"]}
         entries = {key: next(f for f in native if f["name"] == name) for key, name in names.items()}
         for name in names.values():
             doc = json.loads((auths / name).read_text())
             assert "api_key" not in doc and "secret" not in doc
         passed("legacy keys automatically become separate CPA credentials without copying secrets")
         def assert_display_names(expected):
-            rows = {f["name"]: f for f in api("/v0/management/auth-files")["files"] if f.get("provider") == "mistral-bridge"}
+            rows = {f["name"]: f for f in api("/v0/management/auth-files")["files"] if f.get("provider") == "mistral-bridge-comum"}
             for key, label in expected.items():
                 row = rows[names[key]]
                 # CPAMP prefers email/account over label when displaying a credential.
@@ -242,7 +242,7 @@ def run(args):
         passed("same model participates in CPA routing and failover alongside another provider")
 
         # Saving plugin settings must preserve native scheduling overrides.
-        api("/v0/management/plugins/mistral-bridge/keys", {"id":"one", "label":"Renamed", "enabled":True, "priority":0, "base_url":f"http://127.0.0.1:{mock.server_port}/v1"}, "PATCH")
+        api("/v0/management/plugins/mistral-bridge-comum/keys", {"id":"one", "label":"Renamed", "enabled":True, "priority":0, "base_url":f"http://127.0.0.1:{mock.server_port}/v1"}, "PATCH")
         assert json.loads(path.read_text())["weight"] == 3
         passed("plugin key edits preserve CPA weight and policy metadata")
         assert_display_names({"one":"Renamed", "two":"two"})
@@ -265,13 +265,13 @@ def run(args):
         assert_display_names({"one":"Renamed", "two":"two"})
         passed("credential display names survive restart and completion")
         api("/v0/management/auth-files/status", {"name":names["one"], "disabled":True}, "PATCH")
-        plugin_keys = api("/v0/management/plugins/mistral-bridge/state")["keys"]
+        plugin_keys = api("/v0/management/plugins/mistral-bridge-comum/state")["keys"]
         assert not next(k for k in plugin_keys if k["id"] == "one")["enabled"]
-        api("/v0/management/plugins/mistral-bridge/keys/toggle", {"id":"one"}, "PATCH")
+        api("/v0/management/plugins/mistral-bridge-comum/keys/toggle", {"id":"one"}, "PATCH")
         assert not json.loads(path.read_text())["disabled"]
         passed("native disable state is reflected in the console and can be re-enabled there")
 
-        api("/v0/management/plugins/mistral-bridge/keys/delete", {"id":"two"}, "DELETE")
+        api("/v0/management/plugins/mistral-bridge-comum/keys/delete", {"id":"two"}, "DELETE")
         assert not (auths / names["two"]).exists()
         passed("deleting a plugin key disables and removes its native credential")
         report["mock_requests"] = len(captures)

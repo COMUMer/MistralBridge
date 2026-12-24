@@ -29,10 +29,10 @@ def run(args):
     check_plugin(library, args.version)
     auths = root / "auths"
     plugins = auths / "plugins/linux/amd64"
-    data = auths / "plugin-data/mistral-bridge"
+    data = auths / "plugin-data/mistral-bridge-comum"
     plugins.mkdir(parents=True)
     data.mkdir(parents=True)
-    shutil.copy2(library, plugins / "mistral-bridge.so")
+    shutil.copy2(library, plugins / "mistral-bridge-comum.so")
     cert, key = root / "mock.crt", root / "mock.key"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-keyout", str(key), "-out", str(cert), "-subj", "/CN=quota-mock", "-addext", "subjectAltName=DNS:api.mistral.ai,DNS:console.mistral.ai"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -101,7 +101,7 @@ def run(args):
         "server": {"host": "127.0.0.1", "port": port},
         "access": {"api-keys": ["mock-client"]},
         "management": {"allow-remote": False, "secret-key": "mock-management", "disable-control-panel": True},
-        "plugins": {"enabled": True, "dir": "/root/.cli-proxy-api/plugins", "configs": {"mistral-bridge": {"enabled": True}}},
+        "plugins": {"enabled": True, "dir": "/root/.cli-proxy-api/plugins", "configs": {"mistral-bridge-comum": {"enabled": True}}},
     }
     (root / "config.yaml").write_text(json.dumps(config))
     state = {
@@ -136,7 +136,7 @@ def run(args):
         for _ in range(100):
             try:
                 files = api("/v0/management/auth-files")["files"]
-                native = next((f for f in files if f.get("provider") == "mistral-bridge"), None)
+                native = next((f for f in files if f.get("provider") == "mistral-bridge-comum"), None)
                 if native:
                     break
             except (OSError, urllib.error.URLError):
@@ -144,9 +144,9 @@ def run(args):
             time.sleep(.2)
         else:
             raise AssertionError("native auth not registered")
-        assert native["supports_quota"] and native["quota_provider"] == "mistral-bridge", native
+        assert native["supports_quota"] and native["quota_provider"] == "mistral-bridge-comum", native
         providers = api("/v0/management/quota/providers")["providers"]
-        provider = next(p for p in providers if p["provider"] == "mistral-bridge")
+        provider = next(p for p in providers if p["provider"] == "mistral-bridge-comum")
         assert not provider["supports_reset"]
         assert not calls, "capability discovery sent upstream requests"
         passed("native credential advertises quota support without querying upstream")
@@ -161,45 +161,45 @@ def run(args):
         assert quota["summary"][0]["value"] == 150 and quota["summary"][0]["currency"] == "EUR"
         assert len(calls) == 3 and "mock-one" not in json.dumps(quota)
         passed("fresh billing maps both pools, plan, money, percentage, PAYG and reset time")
-        assert api("/v0/management/plugins/mistral-bridge/quota", body, "POST") == quota
-        console = api("/v0/management/plugins/mistral-bridge/keys/quota", {"id": "one"}, "POST")
+        assert api("/v0/management/plugins/mistral-bridge-comum/quota", body, "POST") == quota
+        console = api("/v0/management/plugins/mistral-bridge-comum/keys/quota", {"id": "one"}, "POST")
         assert console["quotas"]["vibe"]["remaining"] == 150 and len(calls) == 3
         passed("native and plugin quota endpoints share the same five-minute cache")
         assert tunnels and all(t == "pool" for t in tunnels)
         passed("native billing refresh uses the bound proxy pool instead of plugin default")
         api("/v0/management/auth-files/fields", {"name":native["name"],"proxy_url":f"http://127.0.0.1:{native_proxy.server_port}"}, "PATCH")
         scenario["vibe_percent"] = 40
-        api("/v0/management/plugins/mistral-bridge/keys/quota", {"id": "one", "force": True}, "POST")
+        api("/v0/management/plugins/mistral-bridge-comum/keys/quota", {"id": "one", "force": True}, "POST")
         quota = api("/v0/management/quota/fetch", body, "POST")
         assert quota["groups"][0]["buckets"][0]["remainingFraction"] == .6 and len(calls) == 6
         passed("forced plugin refresh updates native quota immediately")
         assert "native" in tunnels
         passed("CPA credential proxy edits apply to plugin billing refresh")
         scenario["partial"] = True
-        api("/v0/management/plugins/mistral-bridge/keys/quota", {"id": "one", "force": True}, "POST")
+        api("/v0/management/plugins/mistral-bridge-comum/keys/quota", {"id": "one", "force": True}, "POST")
         quota = api("/v0/management/quota/fetch", body, "POST")
         assert "历史数据" in quota["groups"][0]["displayName"] and quota["summary"][0]["value"] == 120
         assert "本次刷新失败" in quota["groups"][0]["buckets"][0]["description"]
         passed("partial failures retain and label last successful pool values")
-        api("/v0/management/plugins/mistral-bridge/keys/channel", {"id": "one", "channel": "studio"}, "PATCH")
+        api("/v0/management/plugins/mistral-bridge-comum/keys/channel", {"id": "one", "channel": "studio"}, "PATCH")
         api("/v0/management/auth-files/status", {"name": native["name"], "disabled": True}, "PATCH")
         quota = api("/v0/management/quota/fetch", body, "POST")
         assert quota["groups"][0]["displayName"] == "Studio / API · 当前渠道"
         passed("channel changes and disabled credentials remain inspectable natively")
         scenario["offline"] = True
-        api("/v0/management/plugins/mistral-bridge/keys/quota", {"id": "one", "force": True}, "POST")
+        api("/v0/management/plugins/mistral-bridge-comum/keys/quota", {"id": "one", "force": True}, "POST")
         quota = api("/v0/management/quota/fetch", body, "POST")
         assert all("历史数据" in g["displayName"] for g in quota["groups"])
         assert all("HTTP 503" in g["buckets"][0]["description"] for g in quota["groups"])
         passed("upstream outages show dated historical values instead of fabricated quota")
         scenario.update(offline=False, partial=False)
-        api("/v0/management/auth-files?name=direct-quota.json", {"type": "mistral-bridge", "api_key": "mock-direct", "channel": "studio", "label": "Direct Mock", "proxy_url": f"http://127.0.0.1:{native_proxy.server_port}"}, "POST")
+        api("/v0/management/auth-files?name=direct-quota.json", {"type": "mistral-bridge-comum", "api_key": "mock-direct", "channel": "studio", "label": "Direct Mock", "proxy_url": f"http://127.0.0.1:{native_proxy.server_port}"}, "POST")
         direct = next(f for f in api("/v0/management/auth-files")["files"] if f["name"] == "direct-quota.json")
         quota = api("/v0/management/quota/fetch", {"auth_index": direct["auth_index"]}, "POST")
         assert quota["groups"][0]["displayName"] == "Studio / API · 当前渠道" and quota["summary"][0]["value"] == 10
         passed("standalone CPA credential queries its own billing data")
         before = len(calls)
-        status, _ = http("/v0/management/plugins/mistral-bridge/quota/reset", body, "POST")
+        status, _ = http("/v0/management/plugins/mistral-bridge-comum/quota/reset", body, "POST")
         assert status >= 400 and len(calls) == before
         passed("unsupported quota reset is rejected without upstream mutation")
         report["mock_billing_requests"] = len(calls)

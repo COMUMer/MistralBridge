@@ -48,7 +48,7 @@ flowchart LR
 
 ## 模型与凭证解析
 
-模型映射包含请求模型名、上游模型名、可选思考映射、可选凭证绑定和启用状态。`model.static` 提供目录并同步凭证，`model.for_auth` 按启用状态和绑定关系发布每个凭证的可用模型。客户端使用模型别名；如需前缀，在 CPA 原生凭证中配置 `prefix`，由 CPA 解析。插件不再强制接管带 `mistral-bridge/` 的请求。
+模型映射包含请求模型名、上游模型名、可选思考映射、可选凭证绑定和启用状态。`model.static` 提供目录并同步凭证，`model.for_auth` 按启用状态和绑定关系发布每个凭证的可用模型。客户端使用模型别名；如需前缀，在 CPA 原生凭证中配置 `prefix`，由 CPA 解析。插件不再强制接管带 `mistral-bridge-comum/` 的请求。
 
 每个已发布模型声明 128,000 的上下文长度、8,192 的最大输出 Token，并声明 `temperature`、`top_p`、`max_tokens`、`reasoning_effort`、`tools`、`tool_choice` 和 `stream` 参数。
 
@@ -62,7 +62,7 @@ flowchart LR
 
 模型目录拉取调用凭证 API 地址下的 `/models`。如果目录条目都没有 `completion_chat` 字段，目录中的非空模型 ID 会作为候选项；只要上游提供了该字段，插件就只保留值为 `true` 的模型。目录同步只更新候选目录，不会自动创建或启用映射。
 
-模型映射和 CPA 模型列表通过 revision 同步。插件以当前映射 JSON 的 SHA-256 前 12 字节计算 `models_revision`。控制台调用 CPA 自身的 `PATCH /v0/management/plugins/mistral-bridge/config` 写入该 revision，CPA 随后调用 `model.static` 重新读取模型。此时插件更新 `published_revision`，控制台通过两者相等判断同步完成。这个配置路径由 CPA 提供，不是插件注册的自定义管理路由。
+模型映射和 CPA 模型列表通过 revision 同步。插件以当前映射 JSON 的 SHA-256 前 12 字节计算 `models_revision`。控制台调用 CPA 自身的 `PATCH /v0/management/plugins/mistral-bridge-comum/config` 写入该 revision，CPA 随后调用 `model.static` 重新读取模型。此时插件更新 `published_revision`，控制台通过两者相等判断同步完成。这个配置路径由 CPA 提供，不是插件注册的自定义管理路由。
 
 ## 请求转换
 
@@ -118,7 +118,7 @@ flowchart LR
 
 ## 管理 API
 
-管理路由由 `management.register` 注册，路径前缀为 `/v0/management/plugins/mistral-bridge`。鉴权由 CPA 管理 API 负责，插件没有单独的管理密钥。控制台资源路径为 `/v0/resource/plugins/mistral-bridge/console`。
+管理路由由 `management.register` 注册，路径前缀为 `/v0/management/plugins/mistral-bridge-comum`。鉴权由 CPA 管理 API 负责，插件没有单独的管理密钥。控制台资源路径为 `/v0/resource/plugins/mistral-bridge-comum/console`。
 
 | 方法和路径 | 行为 |
 | --- | --- |
@@ -145,7 +145,7 @@ flowchart LR
 
 ## 数据与日志
 
-默认数据目录由 CPA 提供的 `auth-dir` 决定。插件数据位于 `<auth-dir>/plugin-data/mistral-bridge/`。如果宿主未提供该目录，插件使用 `$HOME/.cli-proxy-api/plugin-data/mistral-bridge/`。设置 `MISTRAL_BRIDGE_DATA_DIR` 后会优先使用该目录。
+默认数据目录由 CPA 提供的 `auth-dir` 决定。插件数据位于 `<auth-dir>/plugin-data/mistral-bridge-comum/`。如果宿主未提供该目录，插件使用 `$HOME/.cli-proxy-api/plugin-data/mistral-bridge-comum/`。设置 `MISTRAL_BRIDGE_DATA_DIR` 后会优先使用该目录。
 
 | 文件或目录 | 内容和限制 |
 | --- | --- |
@@ -180,9 +180,9 @@ CPA v8.0.78 的 Responses 调用实际可能保留原始 `OriginalRequest`，同
 
 核心校验包括 Go 格式检查、前端 JavaScript 语法检查、发布工具单元测试、Go 测试、`go vet`、动态库 C ABI 加载及插件注册版本验证。测试和构建细节维护在 [build.yml](../.github/workflows/build.yml) 和 [scripts](../scripts)。
 
-当前 fork 的发布工作流固定使用 Go 1.26.11，只构建 Ubuntu 的 amd64 / arm64 两个平台包。推送到 `main` 会为两个 Linux 架构构建单平台包；单平台包保留 7 天，合并后的完整产物保留 14 天。推送 `vX.Y.Z` 数字版本 tag 会创建 Release 草稿。每个 ZIP 只包含对应动态库，平台资产名为 `mistral-bridge_<version>_<goos>_<goarch>.zip`，发布集合同时提供 `checksums.txt`。其他平台可在各自原生环境按相同命令自行构建。
+当前 fork 的发布工作流固定使用 Go 1.26.11，只构建 Ubuntu 的 amd64 / arm64 两个平台包。推送到 `main` 会为两个 Linux 架构构建单平台包；单平台包保留 7 天，合并后的完整产物保留 14 天。推送 `vX.Y.Z` 数字版本 tag 会创建 Release 草稿。每个 ZIP 只包含对应动态库，平台资产名为 `mistral-bridge-comum_<version>_<goos>_<goarch>.zip`，发布集合同时提供 `checksums.txt`。其他平台可在各自原生环境按相同命令自行构建。
 
-手动安装时，将动态库放入 CPA 插件目录对应的平台和架构目录，例如 Linux amd64 使用 `plugins/linux/amd64/mistral-bridge.so`。在 CPA 配置中启用 `mistral-bridge` 后重启 CPA。Docker 部署需要持久化插件目录和 `<auth-dir>` 数据目录。更多面向使用者的安装步骤见 [README](../README.md)。
+手动安装时，将动态库放入 CPA 插件目录对应的平台和架构目录，例如 Linux amd64 使用 `plugins/linux/amd64/mistral-bridge-comum.so`。在 CPA 配置中启用 `mistral-bridge-comum` 后重启 CPA。Docker 部署需要持久化插件目录和 `<auth-dir>` 数据目录。更多面向使用者的安装步骤见 [README](../README.md)。
 
 `native_quota.go` 对接 CPA 标准额度 RPC，托管凭证通过 `refreshKeyQuotas` 与插件页面共享缓存及持久化；独立导入凭证使用自身计费身份。该能力只报告额度，不改写调度冷却。接口与面板兼容性见 [原生额度](native-cpa.md#原生凭证额度)。
 

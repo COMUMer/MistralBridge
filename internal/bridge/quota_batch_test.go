@@ -95,7 +95,7 @@ func TestBatchQuotaRefreshParallelAndCache(t *testing.T) {
 		return json.Marshal(upstreamResponse{StatusCode: http.StatusOK, Body: []byte(body)})
 	}
 	input := []byte(`{"force":true}`)
-	raw, err := json.Marshal(managementRequest{Method: http.MethodPost, Path: "/plugins/mistral-bridge/keys/quota/refresh", Body: input, HostCallbackID: "batch-context"})
+	raw, err := json.Marshal(managementRequest{Method: http.MethodPost, Path: pluginRoutePrefix + "/keys/quota/refresh", Body: input, HostCallbackID: "batch-context"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -42,7 +42,7 @@ def check_plugin(path, version):
             raise RuntimeError("Unexpected plugin schema version")
         if registration["metadata"]["Version"] != version:
             raise RuntimeError("Embedded plugin version differs from the build/tag version")
-        if registration["metadata"]["Name"] != "Mistral Bridge":
+        if registration["metadata"]["Name"] != "Mistral Bridge COMUMer":
             raise RuntimeError("Unexpected plugin name")
         print(f"C ABI load and registration passed: {Path(path).name} ({version})")
     finally:

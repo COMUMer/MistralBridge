@@ -38,7 +38,7 @@ def worker(library_path, directory, phase):
                 api.free_buffer(response.ptr, response.length)
 
     def management(method, path, body=None):
-        value = {"Method": method, "Path": "/plugins/mistral-bridge" + path}
+        value = {"Method": method, "Path": "/plugins/mistral-bridge-comum" + path}
         if body is not None:
             value["Body"] = base64.b64encode(json.dumps(body).encode()).decode()
         reply = call("management.handle", value)

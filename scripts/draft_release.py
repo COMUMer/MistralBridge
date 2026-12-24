@@ -22,7 +22,7 @@ def ensure_draft(tag, commit, assets):
         gh("release", "upload", tag, *assets, "--clobber")
     else:
         gh("release", "create", tag, *assets, "--draft", "--verify-tag",
-           "--target", commit, "--title", f"Mistral Bridge {tag}", "--generate-notes")
+           "--target", commit, "--title", f"Mistral Bridge COMUMer {tag}", "--generate-notes")
     result = json.loads(gh("release", "view", tag, "--json", "isDraft,url,assets"))
     expected = {Path(asset).name: Path(asset).stat().st_size for asset in assets}
     attached = {asset["name"]: asset["size"] for asset in result["assets"]}

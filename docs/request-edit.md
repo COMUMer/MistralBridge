@@ -91,7 +91,7 @@ Responses、Claude、Gemini 的原始请求按各自协议原样导入供查看�
 
 ## 管理 API
 
-鉴权复用 CPA 管理 API，路径前缀为 `/v0/management/plugins/mistral-bridge`。
+鉴权复用 CPA 管理 API，路径前缀为 `/v0/management/plugins/mistral-bridge-comum`。
 
 | 方法与路径 | 行为 |
 | --- | --- |
@@ -144,4 +144,4 @@ Responses、Claude、Gemini 的原始请求按各自协议原样导入供查看�
 
 设置值以 `value_json` 字符串提交和保存，字符串内容是 JSON 字面量；例如 JSON 字符串值 `example` 对应 `"value_json":"\"example\""`。这样规则保存、页面编辑和预览不会把 `9007199254740993` 等整数舍入。新增规则未提供 ID 时由服务器分配，编辑与排序时保留 ID。`{"rules":[]}` 清空自定义规则。
 
-配置位于 `<auth-dir>/plugin-data/mistral-bridge/state.json` 的 `request_edit` 字段中，使用原子写入；校验或保存失败会保留原配置。开启请求调试后，明细同时记录原始请求、执行器输入和编辑后的上游请求。
+配置位于 `<auth-dir>/plugin-data/mistral-bridge-comum/state.json` 的 `request_edit` 字段中，使用原子写入；校验或保存失败会保留原配置。开启请求调试后，明细同时记录原始请求、执行器输入和编辑后的上游请求。

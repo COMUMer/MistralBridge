@@ -23,10 +23,10 @@ def run(args):
     check_plugin(library, args.version)
     auths = root / "auths"
     plugins = auths / "plugins/linux/amd64"
-    data = auths / "plugin-data/mistral-bridge"
+    data = auths / "plugin-data/mistral-bridge-comum"
     plugins.mkdir(parents=True)
     data.mkdir(parents=True)
-    shutil.copy2(library, plugins / "mistral-bridge.so")
+    shutil.copy2(library, plugins / "mistral-bridge-comum.so")
     captures = []
     capture_lock = threading.Lock()
 
@@ -69,7 +69,7 @@ def run(args):
     with socket.socket() as reserved:
         reserved.bind(("127.0.0.1", 0))
         port = reserved.getsockname()[1]
-    config = {"config-version": 8, "server": {"host": "127.0.0.1", "port": port}, "access": {"api-keys": ["mock-client"]}, "management": {"allow-remote": False, "secret-key": "mock-management", "disable-control-panel": True}, "routing": {"retry": {"request-retry": 0, "max-retry-interval": 0}}, "plugins": {"enabled": True, "dir": "/root/.cli-proxy-api/plugins", "configs": {"mistral-bridge": {"enabled": True}}}}
+    config = {"config-version": 8, "server": {"host": "127.0.0.1", "port": port}, "access": {"api-keys": ["mock-client"]}, "management": {"allow-remote": False, "secret-key": "mock-management", "disable-control-panel": True}, "routing": {"retry": {"request-retry": 0, "max-retry-interval": 0}}, "plugins": {"enabled": True, "dir": "/root/.cli-proxy-api/plugins", "configs": {"mistral-bridge-comum": {"enabled": True}}}}
     (root / "config.yaml").write_text(json.dumps(config))
     state = {"keys": [{"id": key, "label": key, "secret": "mock-" + key, "enabled": True, "base_url": "http://mistral.invalid/v1"} for key in ["one", "two"]], "models": [{"id": key, "client_model": key, "upstream_model": "mock", "key_id": key, "enabled": True} for key in ["one", "two"]], "catalog": [], "proxy_url": urls[3]}
     (data / "state.json").write_text(json.dumps(state))
@@ -91,7 +91,7 @@ def run(args):
         assert status == 200, (path, status, raw[:300])
         return json.loads(raw)
 
-    prefix = "/v0/management/plugins/mistral-bridge"
+    prefix = "/v0/management/plugins/mistral-bridge-comum"
 
     def ready():
         for _ in range(100):
@@ -122,7 +122,7 @@ def run(args):
         for i, key in enumerate(["one", "two"]):
             api(prefix + "/keys", {"id": key, "label": key, "enabled": True, "base_url": "http://mistral.invalid/v1", "proxy_mode": "pool", "proxy_id": pool[i]["id"]}, "PATCH")
         native = api("/v0/management/auth-files")["files"]
-        names = {key: "mistral-bridge-" + hashlib.sha256(key.encode()).hexdigest()[:32] + ".json" for key in ["one", "two"]}
+        names = {key: "mistral-bridge-comum-" + hashlib.sha256(key.encode()).hexdigest()[:32] + ".json" for key in ["one", "two"]}
         for i, key in enumerate(["one", "two"]):
             assert json.loads((auths / names[key]).read_text())["proxy_url"] == urls[i]
             chat(key, "pool-" + ["a", "b"][i])

@@ -18,6 +18,8 @@ Connect Mistral to CPA for OpenAI-compatible clients.
 
 Mistral Bridge is a native dynamic-library plugin for CLIProxyAPI (CPA). It adapts Mistral requests, responses, and reasoning fields to OpenAI Chat Completions and provides a web console for credentials, model mappings, and request logs. See the [technical design document (Chinese)](docs/technical-design.md) for implementation and maintenance details.
 
+This fork uses the independent plugin ID `mistral-bridge-comum` and display name `Mistral Bridge COMUMer`, so it can be installed alongside the official `mistral-bridge` plugin with separate data, credential types, and CPA credential references.
+
 ## Features
 
 - **Protocol adaptation** converts assistant reasoning fields, Mistral thinking/text content, and streaming deltas, including reasoning in tool-call messages.
@@ -47,7 +49,7 @@ Install Mistral Bridge from the CLIProxyAPI repository (official repository) in 
 ### Manual Installation
 
 1. Download the appropriate ZIP from Releases or the artifacts of a successful Actions run. Select the operating system and architecture of **the host or container running CPA**.
-2. Extract the library into the matching operating-system and architecture directory under CPA's plugin directory. For Linux amd64, use `plugins/linux/amd64/mistral-bridge.so`.
+2. Extract the library into the matching operating-system and architecture directory under CPA's plugin directory. For Linux amd64, use `plugins/linux/amd64/mistral-bridge-comum.so`.
 3. Enable the plugin in CPA's configuration and restart CPA.
 
 ```yaml
@@ -55,15 +57,15 @@ plugins:
   enabled: true
   dir: plugins
   configs:
-    mistral-bridge:
+    mistral-bridge-comum:
       enabled: true
 ```
 
 | CPA platform | Supported architectures | Library inside ZIP |
 | --- | --- | --- |
-| Linux | amd64, arm64 | `mistral-bridge.so` |
-| macOS | amd64, arm64 | `mistral-bridge.dylib` |
-| Windows | amd64, arm64 | `mistral-bridge.dll` |
+| Linux | amd64, arm64 | `mistral-bridge-comum.so` |
+| macOS | amd64, arm64 | `mistral-bridge-comum.dylib` |
+| Windows | amd64, arm64 | `mistral-bridge-comum.dll` |
 
 Automated releases from this fork provide Ubuntu amd64 / arm64 packages only. Build macOS and Windows packages locally when needed.
 
@@ -71,7 +73,7 @@ Linux release packages use Ubuntu 22.04 as their build baseline and support glib
 
 ### First use
 
-1. Open **Mistral Bridge** from the CPA / CPAMP sidebar. The standalone console path is `/v0/resource/plugins/mistral-bridge/console`.
+1. Open **Mistral Bridge** from the CPA / CPAMP sidebar. The standalone console path is `/v0/resource/plugins/mistral-bridge-comum/console`.
 2. Go to **Credentials → Add credential** and enter a Mistral key. The default API URL is `https://api.mistral.ai/v1`.
 3. Open **Model mappings**, click **Fetch catalog**, then **Add mapping**. Select an upstream model, enter the request model name, and save. New mappings are enabled by default. Use the status switch in the list to disable or enable a mapping later.
 4. Wait for confirmation that CPA's model list has synchronized. Configure your client with CPA's API URL and client API key, then select the request model you configured.
@@ -122,7 +124,7 @@ CPA native credential quota is available through the standard plugin quota provi
 
 Studio uses the upstream default billing route; Mistral determines the actual charged pool. Remote checks showed that a Studio-created key can charge Vibe with the Vibe marker, while a Vibe-created key still charged Vibe after removing it. The console displays a note for that configuration and distinguishes the selected channel from a confirmed billing result.
 
-State is stored at `<auth-dir>/plugin-data/mistral-bridge/state.json`, with request metadata in `requests.jsonl`, debug details in `debug-logs/`, and the historical ledger and retention settings in `telemetry/`. When CPA's `auth-dir` is unavailable, the fallback is `$HOME/.cli-proxy-api/plugin-data/mistral-bridge`. Set `MISTRAL_BRIDGE_DATA_DIR` to use a different directory.
+State is stored at `<auth-dir>/plugin-data/mistral-bridge-comum/state.json`, with request metadata in `requests.jsonl`, debug details in `debug-logs/`, and the historical ledger and retention settings in `telemetry/`. When CPA's `auth-dir` is unavailable, the fallback is `$HOME/.cli-proxy-api/plugin-data/mistral-bridge-comum`. Set `MISTRAL_BRIDGE_DATA_DIR` to use a different directory.
 
 `state.json` contains upstream keys. The console displays masked values. Persist the plugin and data directories when using containers. To repeat first-time setup, stop CPA, back up and move this plugin's data directory, then start CPA again.
 
@@ -153,8 +155,8 @@ Use Go 1.26.11 and a C compiler for the target platform. On Linux amd64, run the
 ```sh
 CGO_ENABLED=1 GOAMD64=v1 CGO_CFLAGS="-O2 -g -march=x86-64" \
   go build -trimpath -buildvcs=false -buildmode=c-shared \
-  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.1" \
-  -o build/mistral-bridge.so ./cmd/mistral-bridge
+  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.2" \
+  -o build/mistral-bridge-comum.so ./cmd/mistral-bridge
 ```
 
 This fork’s release workflow builds only Ubuntu amd64 / arm64 packages. Other platforms can be built natively with the same commands. CPU baselines are amd64 v1 and ARMv8.0. The workflow contains the test and packaging commands. [Build workflow](.github/workflows/build.yml)
@@ -168,13 +170,13 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
 ## Automated builds and releases
 
-A push to `main` runs checks, tests, Ubuntu amd64 / arm64 builds, and dynamic-library loading checks. The resulting `mistral-bridge-dev-<commit>` Actions artifact is retained for 14 days.
+A push to `main` runs checks, tests, Ubuntu amd64 / arm64 builds, and dynamic-library loading checks. The resulting `mistral-bridge-comum-dev-<commit>` Actions artifact is retained for 14 days.
 
-Pushing a numeric version tag such as `v0.5.1` runs the same pipeline and creates a **Release draft** with generated notes after all checks pass. The tag sets the embedded plugin version. The draft includes two Ubuntu ZIPs and SHA-256 `checksums.txt`. Asset names follow `mistral-bridge_<version>_<goos>_<goarch>.zip`, with the corresponding dynamic library at the ZIP root.
+Pushing a numeric version tag such as `v0.5.2` runs the same pipeline and creates a **Release draft** with generated notes after all checks pass. The tag sets the embedded plugin version. The draft includes two Ubuntu ZIPs and SHA-256 `checksums.txt`. Asset names follow `mistral-bridge-comum_<version>_<goos>_<goarch>.zip`, with the corresponding dynamic library at the ZIP root.
 
 ```sh
-git tag v0.5.1
-git push origin v0.5.1
+git tag v0.5.2
+git push origin v0.5.2
 ```
 
 Replace the example version with the version you intend to release. Reruns update existing drafts and attachments, while published releases are protected. Review and publish the draft when ready. The store discovers versions through GitHub's latest-release API. The workflow uses the repository's automatic `GITHUB_TOKEN`. [Plugin store requirements](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store#release-requirements)

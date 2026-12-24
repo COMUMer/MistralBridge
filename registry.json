@@ -2,11 +2,11 @@
   "schema_version": 1,
   "plugins": [
     {
-      "id": "mistral-bridge",
+      "id": "mistral-bridge-comum",
       "name": "Mistral Bridge (COMUMer Fork)",
-      "description": "Custom Mistral Bridge build with concurrent quota refresh, batch credential toggling and weekly/monthly quota windows.",
+      "description": "Separate Mistral Bridge fork plugin with concurrent quota refresh, batch credential toggling and weekly/monthly quota windows.",
       "author": "COMUMer",
-      "version": "0.5.1",
+      "version": "0.5.2",
       "repository": "https://github.com/COMUMer/MistralBridge",
       "logo": "https://raw.githubusercontent.com/COMUMer/MistralBridge/main/web/logo.png",
       "homepage": "https://github.com/COMUMer/MistralBridge",

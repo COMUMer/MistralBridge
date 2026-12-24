@@ -22,12 +22,13 @@ import (
 )
 
 const (
-	pluginID   = "mistral-bridge"
-	pluginName = "Mistral Bridge"
+	pluginID          = "mistral-bridge-comum"
+	pluginName        = "Mistral Bridge COMUMer"
+	pluginRoutePrefix = "/plugins/" + pluginID
 )
 
 // Release builds set this to the tag version with -ldflags -X.
-var pluginVersion = "0.5.1"
+var pluginVersion = "0.5.2"
 
 var pluginLogoURI = "data:image/png;base64," + base64.StdEncoding.EncodeToString(web.Logo)
 
@@ -208,8 +209,8 @@ func registration() ([]byte, error) {
 		"metadata": map[string]any{
 			"Name":             pluginName,
 			"Version":          pluginVersion,
-			"Author":           "RzMY",
-			"GitHubRepository": "https://github.com/RzMY/MistralBridge",
+			"Author":           "COMUMer",
+			"GitHubRepository": "https://github.com/COMUMer/MistralBridge",
 			"Logo":             pluginLogoURI,
 			"ConfigFields":     []any{},
 		},
@@ -326,36 +327,36 @@ func applyThinking(raw []byte) ([]byte, error) {
 
 func managementRoutes() []map[string]string {
 	paths := []struct{ method, path string }{
-		{"GET", "/plugins/mistral-bridge/state"},
-		{"PATCH", "/plugins/mistral-bridge/proxy"},
-		{"POST", "/plugins/mistral-bridge/proxies"},
-		{"PATCH", "/plugins/mistral-bridge/proxies"},
-		{"DELETE", "/plugins/mistral-bridge/proxies"},
-		{"PATCH", "/plugins/mistral-bridge/request-edit"},
-		{"POST", "/plugins/mistral-bridge/request-edit/preview"},
-		{"GET", "/plugins/mistral-bridge/request-edit/debug-records"},
-		{"GET", "/plugins/mistral-bridge/request-edit/debug-record"},
-		{"POST", "/plugins/mistral-bridge/keys"},
-		{"PATCH", "/plugins/mistral-bridge/keys"},
-		{"POST", "/plugins/mistral-bridge/keys/quota"},
-		{"PATCH", "/plugins/mistral-bridge/keys/channel"},
-		{"GET", "/plugins/mistral-bridge/logs"},
-		{"GET", "/plugins/mistral-bridge/stats"},
-		{"DELETE", "/plugins/mistral-bridge/stats"},
-		{"GET", "/plugins/mistral-bridge/telemetry/settings"},
-		{"PATCH", "/plugins/mistral-bridge/telemetry/settings"},
-		{"GET", "/plugins/mistral-bridge/logs/debug"},
-		{"PATCH", "/plugins/mistral-bridge/debug"},
-		{"DELETE", "/plugins/mistral-bridge/debug"},
-		{"PATCH", "/plugins/mistral-bridge/models"},
-		{"PATCH", "/plugins/mistral-bridge/keys/toggle"},
-		{"DELETE", "/plugins/mistral-bridge/keys/delete"},
-		{"POST", "/plugins/mistral-bridge/keys/test"},
-		{"POST", "/plugins/mistral-bridge/keys/quota/refresh"},
-		{"POST", "/plugins/mistral-bridge/models/sync"},
-		{"POST", "/plugins/mistral-bridge/models"},
-		{"DELETE", "/plugins/mistral-bridge/models/delete"},
-		{"DELETE", "/plugins/mistral-bridge/logs"},
+		{"GET", pluginRoutePrefix + "/state"},
+		{"PATCH", pluginRoutePrefix + "/proxy"},
+		{"POST", pluginRoutePrefix + "/proxies"},
+		{"PATCH", pluginRoutePrefix + "/proxies"},
+		{"DELETE", pluginRoutePrefix + "/proxies"},
+		{"PATCH", pluginRoutePrefix + "/request-edit"},
+		{"POST", pluginRoutePrefix + "/request-edit/preview"},
+		{"GET", pluginRoutePrefix + "/request-edit/debug-records"},
+		{"GET", pluginRoutePrefix + "/request-edit/debug-record"},
+		{"POST", pluginRoutePrefix + "/keys"},
+		{"PATCH", pluginRoutePrefix + "/keys"},
+		{"POST", pluginRoutePrefix + "/keys/quota"},
+		{"PATCH", pluginRoutePrefix + "/keys/channel"},
+		{"GET", pluginRoutePrefix + "/logs"},
+		{"GET", pluginRoutePrefix + "/stats"},
+		{"DELETE", pluginRoutePrefix + "/stats"},
+		{"GET", pluginRoutePrefix + "/telemetry/settings"},
+		{"PATCH", pluginRoutePrefix + "/telemetry/settings"},
+		{"GET", pluginRoutePrefix + "/logs/debug"},
+		{"PATCH", pluginRoutePrefix + "/debug"},
+		{"DELETE", pluginRoutePrefix + "/debug"},
+		{"PATCH", pluginRoutePrefix + "/models"},
+		{"PATCH", pluginRoutePrefix + "/keys/toggle"},
+		{"DELETE", pluginRoutePrefix + "/keys/delete"},
+		{"POST", pluginRoutePrefix + "/keys/test"},
+		{"POST", pluginRoutePrefix + "/keys/quota/refresh"},
+		{"POST", pluginRoutePrefix + "/models/sync"},
+		{"POST", pluginRoutePrefix + "/models"},
+		{"DELETE", pluginRoutePrefix + "/models/delete"},
+		{"DELETE", pluginRoutePrefix + "/logs"},
 	}
 	routes := make([]map[string]string, 0, len(paths))
 	for _, entry := range paths {
@@ -379,7 +380,7 @@ func routeManagement(raw []byte) ([]byte, error) {
 		return managementPage(consolePage)
 	}
 	path = strings.TrimPrefix(path, "/v0/management")
-	path = strings.TrimPrefix(path, "/plugins/mistral-bridge")
+	path = strings.TrimPrefix(path, pluginRoutePrefix)
 	if path == "" {
 		path = "/"
 	}

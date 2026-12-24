@@ -12,7 +12,7 @@ import (
 
 func previewDebugAPI(t *testing.T, path string, query url.Values) managementResponse {
 	t.Helper()
-	raw, _ := json.Marshal(managementRequest{Method: "GET", Path: "/plugins/mistral-bridge/request-edit/" + path, Query: query})
+	raw, _ := json.Marshal(managementRequest{Method: "GET", Path: pluginRoutePrefix + "/request-edit/" + path, Query: query})
 	result, err := HandleMethod("management.handle", raw)
 	if err != nil {
 		t.Fatal(err)

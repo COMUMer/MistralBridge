@@ -29,10 +29,10 @@ def run(args):
     check_plugin(library, args.version)
     auths = root / "auths"
     plugins = auths / "plugins/linux/amd64"
-    data = auths / "plugin-data/mistral-bridge"
+    data = auths / "plugin-data/mistral-bridge-comum"
     plugins.mkdir(parents=True)
     data.mkdir(parents=True, mode=0o700)
-    shutil.copy2(library, plugins / "mistral-bridge.so")
+    shutil.copy2(library, plugins / "mistral-bridge-comum.so")
     captures = []
     capture_lock = threading.Lock()
 
@@ -72,7 +72,7 @@ def run(args):
         "server": {"host": "127.0.0.1", "port": port},
         "access": {"api-keys": ["request-edit-test-client"]},
         "management": {"allow-remote": False, "secret-key": "request-edit-test-management", "disable-control-panel": True},
-        "plugins": {"enabled": True, "dir": "/root/.cli-proxy-api/plugins", "configs": {"mistral-bridge": {"enabled": True}}},
+        "plugins": {"enabled": True, "dir": "/root/.cli-proxy-api/plugins", "configs": {"mistral-bridge-comum": {"enabled": True}}},
     }
     config_path = root / "config.yaml"
     config_path.write_text(json.dumps(config), encoding="utf-8")
@@ -88,7 +88,7 @@ def run(args):
     container = "mistralbridge-request-edit-" + uuid.uuid4().hex[:8]
     subprocess.run(["docker", "run", "-d", "--name", container, "--network", "host", "-v", f"{auths}:/root/.cli-proxy-api", "-v", f"{config_path}:/CLIProxyAPI/config.yaml", args.image], check=True, stdout=subprocess.DEVNULL)
     report = {"image": args.image, "version": args.version, "binary_sha256": hashlib.sha256(library.read_bytes()).hexdigest(), "container": container, "port": port, "checks": []}
-    api_root = "/v0/management/plugins/mistral-bridge"
+    api_root = "/v0/management/plugins/mistral-bridge-comum"
 
     def http(path, body=None, method=None, management=True, headers=None):
         request_headers = {"Authorization": "Bearer " + ("request-edit-test-management" if management else "request-edit-test-client")}
@@ -163,7 +163,7 @@ def run(args):
         ready()
         assert api("/state")["request_edit"] == {"builtin_enabled": True, "auto_drop_incompatible": True, "rules": []}
         passed("legacy state defaults to enabled builtin mappings")
-        status, page = http("/v0/resource/plugins/mistral-bridge/console")
+        status, page = http("/v0/resource/plugins/mistral-bridge-comum/console")
         assert status == 200 and "请求编辑".encode() in page and b"requestRuleForm" in page
         (root / "console.html").write_bytes(page)
         before = len(captures)
@@ -432,7 +432,7 @@ def run(args):
             subprocess.run(["docker", "rm", "-f", container], check=True, stdout=subprocess.DEVNULL)
         print("REPORT " + str(root / "verification.json"), flush=True)
         if args.keep:
-            print(f"CONSOLE http://127.0.0.1:{port}/v0/resource/plugins/mistral-bridge/console", flush=True)
+            print(f"CONSOLE http://127.0.0.1:{port}/v0/resource/plugins/mistral-bridge-comum/console", flush=True)
 
 
 if __name__ == "__main__":

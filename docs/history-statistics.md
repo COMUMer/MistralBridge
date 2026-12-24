@@ -58,7 +58,7 @@
 
 ## 管理接口
 
-以下路径相对于 `/v0/management/plugins/mistral-bridge`，复用现有管理认证。
+以下路径相对于 `/v0/management/plugins/mistral-bridge-comum`，复用现有管理认证。
 
 | 方法和路径 | 行为 |
 | --- | --- |
@@ -87,8 +87,8 @@ python scripts/check_telemetry_upgrade.py /path/to/new-library /path/to/v0.5.0-l
 在 Linux 服务器上可另外运行真实 CPA 容器集成检查。脚本创建独立数据目录及仅监听回环的模拟上游，验证普通/流式/失败请求、迁移、保留限额、清空、重置及重启，不读取用户凭证：
 
 ```sh
-python3 scripts/check_telemetry_cpa.py --library /path/to/mistral-bridge.so \
-  --version 0.5.1-telemetry-test --image eceasy/cli-proxy-api:v8.0.78 \
+python3 scripts/check_telemetry_cpa.py --library /path/to/mistral-bridge-comum.so \
+  --version 0.5.2-telemetry-test --image eceasy/cli-proxy-api:v8.0.78 \
   --work-dir /path/to/new-test-directory
 ```
 

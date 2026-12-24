@@ -30,11 +30,11 @@ CPA 的动态库 HTTP 回调没有可依赖的凭证代理参数。因此凭证�
 
 | 管理 API | 用途 |
 | --- | --- |
-| `POST /plugins/mistral-bridge/proxies` | 添加 `{name,url}` |
-| `PATCH /plugins/mistral-bridge/proxies` | 编辑 `{id,name,url}` |
-| `DELETE /plugins/mistral-bridge/proxies` | 删除 `{id}`，被绑定时返回 409 |
-| `POST/PATCH /plugins/mistral-bridge/keys` | 可选 `proxy_mode`、`proxy_id`；省略保持现有设置 |
-| `PATCH /plugins/mistral-bridge/proxy` | 修改原有默认代理 |
+| `POST /plugins/mistral-bridge-comum/proxies` | 添加 `{name,url}` |
+| `PATCH /plugins/mistral-bridge-comum/proxies` | 编辑 `{id,name,url}` |
+| `DELETE /plugins/mistral-bridge-comum/proxies` | 删除 `{id}`，被绑定时返回 409 |
+| `POST/PATCH /plugins/mistral-bridge-comum/keys` | 可选 `proxy_mode`、`proxy_id`；省略保持现有设置 |
+| `PATCH /plugins/mistral-bridge-comum/proxy` | 修改原有默认代理 |
 
 API 均使用 CPA 管理鉴权。完整代理 URL 在管理接口和编辑表单中可见，并可能在 CPA 引用文件中包含认证信息；列表及凭证摘要遮蔽 URL 用户名密码。数据目录与 CPA auth 目录均应按凭证目录保管。
 

@@ -57,5 +57,5 @@
 `scripts/check_native_scheduler_cpa.py` 在独立 CPA v8.1.2 容器中使用回环模拟接口和 `mock-*` 凭据，验证 3:1 加权分配、普通/流式 429、原生冷却重置、2 秒自定义冷却、关闭冷却、TPM/RPS、跨提供商回退、重启与原生启停。脚本不接受真实凭证参数，结束后删除测试容器，保留报告和日志。
 
 ```sh
-python3 scripts/check_native_scheduler_cpa.py --library build/mistral-bridge.so --work-dir /tmp/mistralbridge-native-test
+python3 scripts/check_native_scheduler_cpa.py --library build/mistral-bridge-comum.so --work-dir /tmp/mistralbridge-native-test
 ```

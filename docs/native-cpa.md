@@ -4,7 +4,7 @@
 
 ## 自动迁移
 
-首次模型注册时，为现有每个 Key 调用 `host.auth.save`，生成 `<auth-dir>/mistral-bridge-<稳定ID摘要>.json`。文件包含 `type=mistral-bridge`、`bridge_managed=true`、`bridge_key_id`、标签、优先级和启停状态，不复制真实 API Key；真实 Key 继续位于插件 `state.json`。两个目录都需持久化。
+首次模型注册时，为现有每个 Key 调用 `host.auth.save`，生成 `<auth-dir>/mistral-bridge-comum-<稳定ID摘要>.json`。文件包含 `type=mistral-bridge-comum`、`bridge_managed=true`、`bridge_key_id`、标签、优先级和启停状态，不复制真实 API Key；真实 Key 继续位于插件 `state.json`。两个目录都需持久化。
 
 凭证类型通过 `Attributes.auth_kind=apikey` 声明，不向 `api_key` 属性写入占位值，避免 CPA 将内部标记作为 `account` 返回、覆盖面板中的凭证名称。
 
@@ -14,11 +14,11 @@
 
 ## 在 CPA 配置调度
 
-在 CPA 原生凭证列表中可看到每个 `mistral-bridge` 凭证，可设置权重、优先级、禁用状态等，或编辑对应凭证 JSON。例如：
+在 CPA 原生凭证列表中可看到每个 `mistral-bridge-comum` 凭证，可设置权重、优先级、禁用状态等，或编辑对应凭证 JSON。例如：
 
 ```json
 {
-  "type": "mistral-bridge",
+  "type": "mistral-bridge-comum",
   "bridge_managed": true,
   "bridge_key_id": "已有插件Key的ID",
   "weight": 3,
@@ -50,7 +50,7 @@ routing:
 
 ```json
 {
-  "type": "mistral-bridge",
+  "type": "mistral-bridge-comum",
   "label": "Mistral API",
   "api_key": "YOUR_MISTRAL_KEY",
   "mistral_base_url": "https://api.mistral.ai/v1",
@@ -59,11 +59,11 @@ routing:
 }
 ```
 
-独立凭证使用插件中未绑定 Key 的模型映射。请使用 `mistral_base_url`，不添加 `compat_name`；不要将同一个 `mistral-bridge` provider 同时配置成 OpenAI-compatible，否则 CPA 会优先采用其原生兼容执行器。独立导入凭证由 CPA 管理，不出现在插件自己的 Key/额度列表中。
+独立凭证使用插件中未绑定 Key 的模型映射。请使用 `mistral_base_url`，不添加 `compat_name`；不要将同一个 `mistral-bridge-comum` provider 同时配置成 OpenAI-compatible，否则 CPA 会优先采用其原生兼容执行器。独立导入凭证由 CPA 管理，不出现在插件自己的 Key/额度列表中。
 
 ## 原生凭证额度
 
-插件声明 CPA 的 `quota_provider` 能力，并实现 `quota.identifier`、`quota.describe`、`quota.fetch`。原生凭证列表返回 `supports_quota=true` 和 `quota_provider=mistral-bridge`，支持该标准接口的 CPA 管理页会显示额度刷新入口。
+插件声明 CPA 的 `quota_provider` 能力，并实现 `quota.identifier`、`quota.describe`、`quota.fetch`。原生凭证列表返回 `supports_quota=true` 和 `quota_provider=mistral-bridge-comum`，支持该标准接口的 CPA 管理页会显示额度刷新入口。
 
 - Vibe 和 Studio / API 分组展示，当前使用渠道排在前面并有文字标识。
 - 返回套餐、剩余比例、重置时间，以及两个池的月度金额和额外周期（`windows` 中的周度、`5h` 等）额度桶；摘要金额仍为月度口径。按量付费状态和数据时间放在额度说明中。
@@ -72,7 +72,7 @@ routing:
 - 禁用的凭证仍可查看额度。直接导入 CPA 的独立 Mistral 凭证也支持查询，使用自身 Key；其结果不写入插件管理的 Key 列表。
 - 自定义 API 地址仍不查询 Mistral 官方计费接口。额度由 Mistral 管理，不提供额度重置操作；CPA 的路由冷却重置是另一个独立功能。
 
-可通过 `POST /v0/management/quota/fetch`，或 `POST /v0/management/plugins/mistral-bridge/quota`，提交 `{"auth_index":"CPA凭证索引"}` 获取标准额度响应。描述接口为 `GET /v0/management/quota/providers`。额度接口沿用 CPA 管理鉴权，不需要提交上游 Key。
+可通过 `POST /v0/management/quota/fetch`，或 `POST /v0/management/plugins/mistral-bridge-comum/quota`，提交 `{"auth_index":"CPA凭证索引"}` 获取标准额度响应。描述接口为 `GET /v0/management/quota/providers`。额度接口沿用 CPA 管理鉴权，不需要提交上游 Key。
 
 2026-11-25 实测远端 `8317` 端口的 CPA 自带管理页支持上述通用插件额度显示；该机器 `18317` 端口的 CPAMP 版本没有消费 `supports_quota`／`quota_provider` 通用接口，需其面板提供支持后才可在 CPAMP 凭证卡片中显示。插件额度接口不要求替换 CPA 或 CPAMP。
 

@@ -21,10 +21,10 @@ def run(args):
     root.mkdir(parents=True, mode=0o700, exist_ok=False)
     auths = root / 'auths'
     plugins = auths / 'plugins/linux/amd64'
-    data = auths / 'plugin-data/mistral-bridge'
+    data = auths / 'plugin-data/mistral-bridge-comum'
     plugins.mkdir(parents=True)
     data.mkdir(parents=True)
-    shutil.copy2(args.library, plugins / 'mistral-bridge.so')
+    shutil.copy2(args.library, plugins / 'mistral-bridge-comum.so')
     check_plugin(args.library, args.version)
     calls = []
 
@@ -68,7 +68,7 @@ def run(args):
         'access':{'api-keys':['telemetry-test-client']},
         'routing':{'retry':{'request-retry':0,'max-retry-interval':0}},
         'management':{'allow-remote':False,'secret-key':'telemetry-test-management','disable-control-panel':True},
-        'plugins':{'enabled':True,'dir':'/root/.cli-proxy-api/plugins','configs':{'mistral-bridge':{'enabled':True}}},
+        'plugins':{'enabled':True,'dir':'/root/.cli-proxy-api/plugins','configs':{'mistral-bridge-comum':{'enabled':True}}},
     }
     config_path = root/'config.yaml'
     config_path.write_text(json.dumps(config))
@@ -96,7 +96,7 @@ def run(args):
             return error.code,error.read()
 
     def api(path, body=None, method=None):
-        status,raw = http('/v0/management/plugins/mistral-bridge'+path,body,method)
+        status,raw = http('/v0/management/plugins/mistral-bridge-comum'+path,body,method)
         assert status==200, (path,status,raw[:200])
         return json.loads(raw)
 

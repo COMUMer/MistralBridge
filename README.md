@@ -18,6 +18,8 @@
 
 Mistral Bridge 是 CLIProxyAPI（CPA）的原生动态库插件。它对齐 Mistral 与 OpenAI Chat Completions 的请求、响应和思考字段，并提供凭证、模型映射和请求日志管理页面。开发和维护说明见[技术设计文档](docs/technical-design.md)。
 
+本 fork 使用独立的插件 ID `mistral-bridge-comum` 和名称 `Mistral Bridge COMUMer`，可以与官方 `mistral-bridge` 同时安装；插件数据、凭证类型和原生凭证引用文件均独立。
+
 ## 功能
 
 - **协议适配**。转换 assistant 思考字段、Mistral thinking/text 内容及流式增量响应，支持工具调用消息中的思考内容。
@@ -47,7 +49,7 @@ Mistral Bridge 是 CLIProxyAPI（CPA）的原生动态库插件。它对齐 Mist
 ### 手动安装
 
 1. 从 Releases 下载对应 ZIP，或从成功的 Actions 运行中下载构建产物。平台按 **CPA 所在主机或容器** 的系统和架构选择。
-2. 解压，将动态库放入 CPA 插件目录对应的系统和架构子目录。以 Linux amd64 为例，路径为 `plugins/linux/amd64/mistral-bridge.so`。
+2. 解压，将动态库放入 CPA 插件目录对应的系统和架构子目录。以 Linux amd64 为例，路径为 `plugins/linux/amd64/mistral-bridge-comum.so`。
 3. 在 CPA 配置中启用插件并重启 CPA。
 
 ```yaml
@@ -55,15 +57,15 @@ plugins:
   enabled: true
   dir: plugins
   configs:
-    mistral-bridge:
+    mistral-bridge-comum:
       enabled: true
 ```
 
 | CPA 运行平台 | 支持架构 | ZIP 内的动态库 |
 | --- | --- | --- |
-| Linux | amd64、arm64 | `mistral-bridge.so` |
-| macOS | amd64、arm64 | `mistral-bridge.dylib` |
-| Windows | amd64、arm64 | `mistral-bridge.dll` |
+| Linux | amd64、arm64 | `mistral-bridge-comum.so` |
+| macOS | amd64、arm64 | `mistral-bridge-comum.dylib` |
+| Windows | amd64、arm64 | `mistral-bridge-comum.dll` |
 
 当前 fork 的自动发布只提供 Ubuntu amd64 / arm64 包；macOS 与 Windows 版本需自行构建。
 
@@ -71,7 +73,7 @@ Linux 发布包以 Ubuntu 22.04 为构建基线，适用于 glibc 2.35 及以上
 
 ### 第一次使用
 
-1. 在 CPA / CPAMP 侧栏打开 **Mistral Bridge**。独立管理页路径为 `/v0/resource/plugins/mistral-bridge/console`。
+1. 在 CPA / CPAMP 侧栏打开 **Mistral Bridge**。独立管理页路径为 `/v0/resource/plugins/mistral-bridge-comum/console`。
 2. 在 **凭证管理 → 添加凭证** 中填写 Mistral Key。默认 API 地址为 `https://api.mistral.ai/v1`。
 3. 进入 **模型映射**，点击 **拉取目录**，再通过 **添加映射** 选择上游模型、填写请求模型名称并保存。新映射默认启用，之后可通过列表中的状态开关启用或停用。
 4. 等待“模型列表已同步到 CPA”提示，在客户端填写 CPA 的 API 地址和客户端 API Key，选择刚配置的请求模型。
@@ -121,7 +123,7 @@ Linux 发布包以 Ubuntu 22.04 为构建基线，适用于 glibc 2.35 及以上
 
 Studio 渠道使用上游默认计费，最终扣费由 Mistral 判定。远程实测中，Studio 来源 Key 可通过 Vibe 标记改扣 Vibe 池；Vibe 来源 Key 去掉标记后仍扣 Vibe 池。页面在后一种配置下显示提示，不将所选渠道视为已确认的实际扣费池。
 
-状态保存在 `<auth-dir>/plugin-data/mistral-bridge/state.json`，请求元数据保存在同目录的 `requests.jsonl`，调试明细位于 `debug-logs/`，历史统计账本和保留设置位于 `telemetry/`。未取得 CPA `auth-dir` 时使用 `$HOME/.cli-proxy-api/plugin-data/mistral-bridge`，也可通过 `MISTRAL_BRIDGE_DATA_DIR` 指定目录。
+状态保存在 `<auth-dir>/plugin-data/mistral-bridge-comum/state.json`，请求元数据保存在同目录的 `requests.jsonl`，调试明细位于 `debug-logs/`，历史统计账本和保留设置位于 `telemetry/`。未取得 CPA `auth-dir` 时使用 `$HOME/.cli-proxy-api/plugin-data/mistral-bridge-comum`，也可通过 `MISTRAL_BRIDGE_DATA_DIR` 指定目录。
 
 `state.json` 包含上游 Key，页面仅展示掩码。容器部署请持久化插件目录和数据目录。要重新体验首次使用流程，可以停止 CPA 后备份并移走该插件的数据目录，再启动 CPA。
 
@@ -150,8 +152,8 @@ Go 测试与对应实现放在同一目录。`build/`、`dist/` 和 `archives/` 
 ```sh
 CGO_ENABLED=1 GOAMD64=v1 CGO_CFLAGS="-O2 -g -march=x86-64" \
   go build -trimpath -buildvcs=false -buildmode=c-shared \
-  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.1" \
-  -o build/mistral-bridge.so ./cmd/mistral-bridge
+  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.2" \
+  -o build/mistral-bridge-comum.so ./cmd/mistral-bridge
 ```
 
 当前 fork 的发布工作流只构建 Ubuntu 的 amd64 / arm64 包，其他平台可按相同方式在原生环境自行构建；CPU 基线为 amd64 v1 或 ARMv8.0。测试与打包命令在发布工作流中维护。[构建工作流](.github/workflows/build.yml)
@@ -165,13 +167,13 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
 ## 自动构建与发布
 
-推送到 `main` 会执行测试、检查、Ubuntu amd64 / arm64 构建及动态库加载验证，并生成保留 14 天的 `mistral-bridge-dev-<commit>` Actions 产物。
+推送到 `main` 会执行测试、检查、Ubuntu amd64 / arm64 构建及动态库加载验证，并生成保留 14 天的 `mistral-bridge-comum-dev-<commit>` Actions 产物。
 
-推送 `v0.5.1` 这样的数字版本 tag，会执行相同流程，并在全部通过后创建带发布说明的 **Release 草稿**。插件元数据使用 tag 中的版本号。草稿包含 Ubuntu amd64 / arm64 两个 ZIP 和 SHA-256 `checksums.txt`，ZIP 名称采用 `mistral-bridge_<version>_<goos>_<goarch>.zip`，内部根目录放置对应动态库。
+推送 `v0.5.2` 这样的数字版本 tag，会执行相同流程，并在全部通过后创建带发布说明的 **Release 草稿**。插件元数据使用 tag 中的版本号。草稿包含 Ubuntu amd64 / arm64 两个 ZIP 和 SHA-256 `checksums.txt`，ZIP 名称采用 `mistral-bridge-comum_<version>_<goos>_<goarch>.zip`，内部根目录放置对应动态库。
 
 ```sh
-git tag v0.5.1
-git push origin v0.5.1
+git tag v0.5.2
+git push origin v0.5.2
 ```
 
 请将示例版本替换为本次发布版本。重跑会更新已有草稿及附件；已公开的版本受到保护。审核草稿后手动发布，商店通过 GitHub 最新发布接口发现版本。工作流使用仓库自动提供的 `GITHUB_TOKEN`。[插件商店规范](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store#release-requirements)
