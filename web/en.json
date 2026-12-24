@@ -426,6 +426,7 @@
     "{0} · 重置 {1}": "{0} · Resets {1}",
     "已恢复按 Key 来源选择渠道，新请求生效": "New requests will use the channel associated with the key’s creation source.",
     "已切换至 {0} 请求渠道，新请求生效": "New requests will use the {0} channel.",
+    "Vibe 额度已用尽或无额度，已自动切换到 Studio。": "Vibe quota is exhausted or unavailable; switched to Studio automatically.",
     "{0} 个凭证": {
       "one": "{0} credential",
       "other": "{0} credentials"

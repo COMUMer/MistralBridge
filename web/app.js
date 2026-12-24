@@ -641,6 +641,7 @@
     return t("{0} 额度可用：{1}", poolName, remaining);
   }
   function activeKeyChannel(key) {
+    if (key.active_channel === "vibe" || key.active_channel === "studio") return key.active_channel;
     if (key.channel === "vibe" || key.channel === "studio") return key.channel;
     const source = key.source || key.quota?.kind;
     return source === "chat" ? "vibe" : source === "api" ? "studio" : "";
@@ -710,6 +711,7 @@
       const source = key.source || key.quota?.kind;
       const sourceName = source === "chat" ? "Vibe Key" : source === "api" ? "Studio Key" : source ? t("其他来源（{0}）", source) : t("待查询");
       const active = activeKeyChannel(key);
+      const autoFallback = (key.channel || "auto") === "auto" && source === "chat" && active === "studio";
       const channelName = active === "vibe" ? "Vibe" : active === "studio" ? "Studio / API" : t("待识别，可手动选择");
       const refreshing = refreshingAll || refreshingKeys.has(key.id);
       const url = key.base_url || "https://api.mistral.ai/v1";
@@ -718,7 +720,7 @@
         <div class="key-ident"><span class="sub mono">${escapeHTML(key.masked)}</span><span class="sub mono key-url" title="${escapeHTML(url)}">${escapeHTML(url)}</span></div>
         <div class="key-meta"><span class="badge">${t("优先级 {0}", Number(key.priority || 0))}</span><span class="badge" title="${escapeHTML(t(key.proxy_address || ""))}">${escapeHTML(proxyLabel(key))}</span></div>
         <div class="key-quotas">${renderKeyQuota(key, "vibe")}${renderKeyQuota(key, "studio")}</div>
-        <div class="key-channel"><div class="sub channel-summary"><span>${t("创建来源：{0}", escapeHTML(sourceName))}</span><span>${t("当前请求渠道：")}<strong>${escapeHTML(channelName)}</strong>${key.enabled ? "" : t("（凭证已停用）")}</span></div>${active === "studio" && source === "chat" ? `<div class="sub channel-note">${t("Studio 渠道使用上游默认计费；Vibe 来源 Key 仍可能扣 Vibe 池。")}</div>` : ""}<div class="segments" role="group" aria-label="${escapeHTML(t("{0} 的使用渠道", key.label))}" title="${escapeHTML(t("切换渠道后，新请求按所选渠道发送。"))}">${[["auto", t("按来源")], ["vibe", "Vibe"], ["studio", "Studio / API"]].map(([channel, label]) => `<button type="button" data-channel-key="${escapeHTML(key.id)}" data-channel="${channel}" aria-pressed="${(key.channel || "auto") === channel}" title="${label}" ${switchingKeys.has(key.id) ? "disabled" : ""}>${label}</button>`).join("")}</div></div>
+        <div class="key-channel"><div class="sub channel-summary"><span>${t("创建来源：{0}", escapeHTML(sourceName))}</span><span>${t("当前请求渠道：")}<strong>${escapeHTML(channelName)}</strong>${key.enabled ? "" : t("（凭证已停用）")}</span></div>${autoFallback ? `<div class="sub channel-note">${t("Vibe 额度已用尽或无额度，已自动切换到 Studio。")}</div>` : active === "studio" && source === "chat" ? `<div class="sub channel-note">${t("Studio 渠道使用上游默认计费；Vibe 来源 Key 仍可能扣 Vibe 池。")}</div>` : ""}<div class="segments" role="group" aria-label="${escapeHTML(t("{0} 的使用渠道", key.label))}" title="${escapeHTML(t("切换渠道后，新请求按所选渠道发送。"))}">${[["auto", t("按来源")], ["vibe", "Vibe"], ["studio", "Studio / API"]].map(([channel, label]) => `<button type="button" data-channel-key="${escapeHTML(key.id)}" data-channel="${channel}" aria-pressed="${(key.channel || "auto") === channel}" title="${label}" ${switchingKeys.has(key.id) ? "disabled" : ""}>${label}</button>`).join("")}</div></div>
         <div class="key-actions"><button class="btn small" data-quota-key="${escapeHTML(key.id)}" type="button" ${refreshing ? "disabled" : ""}>${refreshing ? t("刷新中…") : t("↻ 额度")}</button><button class="btn small" data-quota-check="${escapeHTML(key.id)}" type="button" title="${escapeHTML(t("检测额度是否超限"))}" ${refreshing ? "disabled" : ""}>${t("测额度")}</button><button class="btn small" data-test-key="${escapeHTML(key.id)}" type="button">${t("测试")}</button><button class="btn small" data-edit-key="${escapeHTML(key.id)}" type="button">${t("编辑")}</button><button class="btn small btn-danger" data-delete-key="${escapeHTML(key.id)}" type="button">${t("删除")}</button></div>
       </article>`;
     }).join("") : `<div class="panel empty"><strong>${t("暂无匹配凭证")}</strong>${t("添加 Mistral API Key 后即可配置模型。")}</div>`;
@@ -728,7 +730,7 @@
     if (index < 0) return;
     // A slow quota response must not undo a channel switch or credential edit.
     const current = snapshot.keys[index];
-    snapshot.keys[index] = { ...current, source: updated.source, quotas: updated.quotas, quota: updated.quota };
+    snapshot.keys[index] = { ...current, source: updated.source, active_channel: updated.active_channel, quotas: updated.quotas, quota: updated.quota };
   }
   async function refreshKeyQuota(id, force) {
     if (!id || refreshingAll || refreshingKeys.has(id)) return;

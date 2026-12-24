@@ -61,7 +61,7 @@ func keySource(key apiKey) string {
 	return ""
 }
 
-func activeChannel(key apiKey) string {
+func configuredChannel(key apiKey) string {
 	if key.Channel == "vibe" || key.Channel == "studio" {
 		return key.Channel
 	}
@@ -72,6 +72,44 @@ func activeChannel(key apiKey) string {
 		return "studio"
 	}
 	return ""
+}
+
+func keyQuotaUsable(key keyQuota, now time.Time) bool {
+	if !key.Available {
+		return false
+	}
+	if keyQuotaPeriodExhausted(keyQuotaHasLimit(key), key.Remaining, key.UsedPercent, key.ResetAt, now) {
+		return false
+	}
+	for _, window := range key.Windows {
+		if keyQuotaPeriodExhausted(window.HasLimit, window.Remaining, window.UsedPercent, window.ResetAt, now) {
+			return false
+		}
+	}
+	return true
+}
+
+func keyQuotaPeriodExhausted(hasLimit bool, remaining, usedPercent float64, resetAt string, now time.Time) bool {
+	if quotaPeriodExhausted(hasLimit, remaining, usedPercent) {
+		if reset, err := time.Parse(time.RFC3339, resetAt); err == nil && !reset.After(now) {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+// activeChannel applies the automatic Vibe -> Studio fallback only to keys
+// whose channel is left on By source (plus Vibe-created keys). Explicit channel
+// choices remain fixed.
+func activeChannel(key apiKey) string {
+	channel := configuredChannel(key)
+	if channel == "vibe" && (key.Channel == "" || key.Channel == "auto") && key.Quotas != nil {
+		if !keyQuotaUsable(key.Quotas.Vibe, time.Now()) {
+			return "studio"
+		}
+	}
+	return channel
 }
 
 func selectedQuota(key apiKey) *keyQuota {
@@ -210,6 +248,34 @@ func evaluateQuotaCheck(key apiKey) quotaCheckResult {
 	}
 	result.Usable = !result.OverLimit
 	return result
+}
+
+// A request through an auto-channel Vibe key refreshes stale quota data before
+// choosing the pool. The refresh is cached by quotaCacheTTL and serialized by
+// the per-key quota lock, so it adds at most one check per key per TTL.
+func refreshAutoQuotaForRequest(key apiKey, callbackID string) apiKey {
+	if key.Channel != "" && key.Channel != "auto" {
+		return key
+	}
+	if keySource(key) != "chat" || key.Quotas == nil {
+		return key
+	}
+	if _, exists := getNativeKey(key.ID); !exists {
+		return key
+	}
+	if time.Since(key.Quotas.UpdatedAt) < quotaCacheTTL {
+		return key
+	}
+	refreshed, err := refreshKeyQuotas(key.ID, false, callbackID)
+	if err != nil {
+		return key
+	}
+	key.Quotas = refreshed.Quotas
+	key.Quota = refreshed.Quota
+	if refreshed.Source != "" {
+		key.Source = refreshed.Source
+	}
+	return key
 }
 
 // checkKeyQuota refreshes one credential and reports whether its active pool

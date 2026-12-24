@@ -107,6 +107,7 @@ func (s *completionScheduler) prepare(settings pluginState, req rpcExecutorReque
 	if model.KeyID != "" && model.KeyID != key.ID {
 		return scheduledCompletion{}, &statusError{404, "Selected CPA credential is not bound to this model"}
 	}
+	key = refreshAutoQuotaForRequest(key, req.HostCallbackID)
 	proxyURL, err := credentialProxyURL(settings, key)
 	if err != nil {
 		return scheduledCompletion{}, err

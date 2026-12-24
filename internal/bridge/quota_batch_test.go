@@ -81,7 +81,7 @@ func TestParseBudgetWindowsWithoutAmounts(t *testing.T) {
 	if quota.Windows[1].Name != "5h" || quota.Windows[1].HasLimit || !quotaPeriodExhausted(quota.Windows[1].HasLimit, quota.Windows[1].Remaining, quota.Windows[1].UsedPercent) {
 		t.Fatalf("5h window without amount = %+v", quota.Windows[1])
 	}
-	key := apiKey{ID: "one", Source: "chat", Quotas: &keyQuotas{Vibe: quota}}
+	key := apiKey{ID: "one", Channel: "vibe", Source: "chat", Quotas: &keyQuotas{Vibe: quota}}
 	check := evaluateQuotaCheck(key)
 	if check.Usable || !check.OverLimit || len(check.Periods) != 4 || check.Periods[1].HasLimit || !check.Periods[2].Exhausted {
 		t.Fatalf("quota check without amounts = %+v", check)
@@ -99,7 +99,7 @@ func TestParseBudgetWindowsWithoutAmounts(t *testing.T) {
 	if week := percentOnly.Windows[0]; week.Name != "week" || week.HasLimit || week.UsedPercent != 0.2 || week.ResetAt != "2026-12-31T00:00:00Z" {
 		t.Fatalf("percent-only week window = %+v", week)
 	}
-	percentCheck := evaluateQuotaCheck(apiKey{ID: "two", Source: "chat", Quotas: &keyQuotas{Vibe: percentOnly}})
+	percentCheck := evaluateQuotaCheck(apiKey{ID: "two", Channel: "vibe", Source: "chat", Quotas: &keyQuotas{Vibe: percentOnly}})
 	if !percentCheck.Usable || percentCheck.OverLimit || len(percentCheck.Periods) != 2 || percentCheck.Periods[0].HasLimit || percentCheck.Periods[1].HasLimit {
 		t.Fatalf("percent-only quota check = %+v", percentCheck)
 	}

@@ -83,7 +83,7 @@ func TestChannelMetadataDefaultsAndValidation(t *testing.T) {
 
 func TestChannelSwitchPersistsSourceAndBudgets(t *testing.T) {
 	isolatedState(t)
-	state.Keys = []apiKey{{ID: "key", Label: "original", Secret: "secret", BaseURL: defaultBaseURL, Enabled: true, Priority: 7, Quota: &keyQuota{Kind: "chat", Available: true, Limit: 255}}}
+	state.Keys = []apiKey{{ID: "key", Label: "original", Secret: "secret", BaseURL: defaultBaseURL, Enabled: true, Priority: 7, Quota: &keyQuota{Kind: "chat", Available: true, Limit: 255, Remaining: 255}}}
 	response := managementCall(t, "PATCH", "/keys/channel", `{"id":"key","channel":"studio"}`)
 	var key safeKey
 	if response.StatusCode != 200 || json.Unmarshal(response.Body, &key) != nil || key.Source != "chat" || key.ActiveChannel != "studio" || key.Quota == nil || key.Quota.Available || key.Quotas.Vibe.Limit != 255 {
