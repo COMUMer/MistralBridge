@@ -88,7 +88,7 @@ python scripts/check_telemetry_upgrade.py /path/to/new-library /path/to/v0.5.0-l
 
 ```sh
 python3 scripts/check_telemetry_cpa.py --library /path/to/mistral-bridge-comum.so \
-  --version 0.5.2-telemetry-test --image eceasy/cli-proxy-api:v8.0.78 \
+  --version 0.5.3-telemetry-test --image eceasy/cli-proxy-api:v8.0.78 \
   --work-dir /path/to/new-test-directory
 ```
 

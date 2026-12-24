@@ -599,6 +599,10 @@
     if (name === "day") return t("日度");
     return name;
   }
+  function quotaPeriodName(name) {
+    if (name === "month") return t("月度");
+    return quotaWindowLabel(name);
+  }
   function renderQuotaWindow(window, currency) {
     if (!window) return "";
     const used = Number(window.used || 0);
@@ -610,6 +614,21 @@
       <div class="quota-window-head"><span>${escapeHTML(quotaWindowLabel(window.name))}</span><span class="quota-window-value">${escapeHTML(`${remaining.toFixed(2)} ${currency}`)}</span></div>
       <div class="sub">${escapeHTML(t("{0} · 重置 {1}", `${usedPercent.toFixed(1)}%`, quotaDateText(window.reset_at)))}</div>
     </div>`;
+  }
+  function quotaCheckMessage(check) {
+    if (!check) return t("额度检测失败");
+    if (!check.available) return systemMessage(check.error || "") || t("尚未获取额度");
+    const poolName = check.channel === "vibe" ? "Vibe" : "Studio / API";
+    const currency = check.currency || "";
+    const periods = Array.isArray(check.periods) ? check.periods : [];
+    if (check.over_limit) {
+      const exhausted = periods.filter(period => period.exhausted).map(period => t("{0} 已用 {1}%", quotaPeriodName(period.name), Number(period.used_percent || 0).toFixed(1)));
+      let message = t("{0} 额度已超限：{1}", poolName, exhausted.join(BridgeI18n.locale === "en" ? ", " : "、"));
+      if (check.pay_as_you_go) message += t("；已开启按量付费，超限后可能继续计费");
+      return message;
+    }
+    const remaining = periods.map(period => t("{0}剩余 {1} {2}", quotaPeriodName(period.name), Number(period.remaining || 0).toFixed(2), currency)).join(" · ");
+    return t("{0} 额度可用：{1}", poolName, remaining);
   }
   function activeKeyChannel(key) {
     if (key.channel === "vibe" || key.channel === "studio") return key.channel;
@@ -689,7 +708,7 @@
         <div class="key-meta"><span class="badge">${t("优先级 {0}", Number(key.priority || 0))}</span><span class="badge" title="${escapeHTML(t(key.proxy_address || ""))}">${escapeHTML(proxyLabel(key))}</span></div>
         <div class="key-quotas">${renderKeyQuota(key, "vibe")}${renderKeyQuota(key, "studio")}</div>
         <div class="key-channel"><div class="sub channel-summary"><span>${t("创建来源：{0}", escapeHTML(sourceName))}</span><span>${t("当前请求渠道：")}<strong>${escapeHTML(channelName)}</strong>${key.enabled ? "" : t("（凭证已停用）")}</span></div>${active === "studio" && source === "chat" ? `<div class="sub channel-note">${t("Studio 渠道使用上游默认计费；Vibe 来源 Key 仍可能扣 Vibe 池。")}</div>` : ""}<div class="segments" role="group" aria-label="${escapeHTML(t("{0} 的使用渠道", key.label))}" title="${escapeHTML(t("切换渠道后，新请求按所选渠道发送。"))}">${[["auto", t("按来源")], ["vibe", "Vibe"], ["studio", "Studio / API"]].map(([channel, label]) => `<button type="button" data-channel-key="${escapeHTML(key.id)}" data-channel="${channel}" aria-pressed="${(key.channel || "auto") === channel}" title="${label}" ${switchingKeys.has(key.id) ? "disabled" : ""}>${label}</button>`).join("")}</div></div>
-        <div class="key-actions"><button class="btn small" data-quota-key="${escapeHTML(key.id)}" type="button" ${refreshing ? "disabled" : ""}>${refreshing ? t("刷新中…") : t("↻ 额度")}</button><button class="btn small" data-test-key="${escapeHTML(key.id)}" type="button">${t("测试")}</button><button class="btn small" data-edit-key="${escapeHTML(key.id)}" type="button">${t("编辑")}</button><button class="btn small btn-danger" data-delete-key="${escapeHTML(key.id)}" type="button">${t("删除")}</button></div>
+        <div class="key-actions"><button class="btn small" data-quota-key="${escapeHTML(key.id)}" type="button" ${refreshing ? "disabled" : ""}>${refreshing ? t("刷新中…") : t("↻ 额度")}</button><button class="btn small" data-quota-check="${escapeHTML(key.id)}" type="button" title="${escapeHTML(t("检测额度是否超限"))}" ${refreshing ? "disabled" : ""}>${t("测额度")}</button><button class="btn small" data-test-key="${escapeHTML(key.id)}" type="button">${t("测试")}</button><button class="btn small" data-edit-key="${escapeHTML(key.id)}" type="button">${t("编辑")}</button><button class="btn small btn-danger" data-delete-key="${escapeHTML(key.id)}" type="button">${t("删除")}</button></div>
       </article>`;
     }).join("") : `<div class="panel empty"><strong>${t("暂无匹配凭证")}</strong>${t("添加 Mistral API Key 后即可配置模型。")}</div>`;
   }
@@ -1086,6 +1105,12 @@
     if (data.deleteProxy && confirm(t("删除此代理？仍被绑定的代理需要先解除绑定。"))) busy(button,async () => {await api("/proxies",jsonOptions("DELETE",{id:data.deleteProxy}));await loadState();notify("代理已删除");});
     if (data.editKey) openKey(snapshot.keys.find(key => key.id === data.editKey));
     if (data.quotaKey) refreshKeyQuota(data.quotaKey, true);
+    if (data.quotaCheck) busy(button, async () => {
+      const result = await api("/keys/quota/check", jsonOptions("POST", { id: data.quotaCheck }));
+      if (result.key) mergeQuotaKey(result.key);
+      renderKeys();
+      notify(quotaCheckMessage(result.check), !result.check.usable);
+    });
     if (data.channelKey) switchKeyChannel(data.channelKey, data.channel);
     if (data.testKey) busy(button, async () => { const result = await api("/keys/test", jsonOptions("POST", { id: data.testKey })); notify(() => t("连接成功，可用 {0} 个模型", result.model_count)); });
     if (data.toggleKey) busy(button, async () => {

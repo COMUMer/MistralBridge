@@ -28,7 +28,7 @@ const (
 )
 
 // Release builds set this to the tag version with -ldflags -X.
-var pluginVersion = "0.5.2"
+var pluginVersion = "0.5.3"
 
 var pluginLogoURI = "data:image/png;base64," + base64.StdEncoding.EncodeToString(web.Logo)
 
@@ -339,6 +339,7 @@ func managementRoutes() []map[string]string {
 		{"POST", pluginRoutePrefix + "/keys"},
 		{"PATCH", pluginRoutePrefix + "/keys"},
 		{"POST", pluginRoutePrefix + "/keys/quota"},
+		{"POST", pluginRoutePrefix + "/keys/quota/check"},
 		{"PATCH", pluginRoutePrefix + "/keys/channel"},
 		{"GET", pluginRoutePrefix + "/logs"},
 		{"GET", pluginRoutePrefix + "/stats"},
@@ -411,6 +412,8 @@ func routeManagement(raw []byte) ([]byte, error) {
 		return switchKeyChannel(req.Body)
 	case method == http.MethodPost && path == "/keys/quota":
 		return refreshQuota(req.Body, req.HostCallbackID)
+	case method == http.MethodPost && path == "/keys/quota/check":
+		return checkKeyQuota(req.Body, req.HostCallbackID)
 	case method == http.MethodPost && path == "/keys/quota/refresh":
 		return refreshQuotasBatch(req.Body, req.HostCallbackID)
 	case method == http.MethodGet && path == "/stats":

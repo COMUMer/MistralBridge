@@ -119,6 +119,99 @@ func refreshQuota(body []byte, callbackID string) ([]byte, error) {
 	return managementJSON(publicKey(key))
 }
 
+type quotaPeriodCheck struct {
+	Name        string  `json:"name"`
+	Limit       float64 `json:"limit"`
+	Used        float64 `json:"used"`
+	Remaining   float64 `json:"remaining"`
+	UsedPercent float64 `json:"used_percent"`
+	ResetAt     string  `json:"reset_at,omitempty"`
+	Exhausted   bool    `json:"exhausted"`
+}
+
+type quotaCheckResult struct {
+	ID         string             `json:"id"`
+	Channel    string             `json:"channel"`
+	Currency   string             `json:"currency,omitempty"`
+	Available  bool               `json:"available"`
+	Usable     bool               `json:"usable"`
+	OverLimit  bool               `json:"over_limit"`
+	PayAsYouGo bool               `json:"pay_as_you_go"`
+	Error      string             `json:"error,omitempty"`
+	Periods    []quotaPeriodCheck `json:"periods"`
+}
+
+func quotaPeriodExhausted(remaining, usedPercent float64) bool {
+	return remaining <= 0 || usedPercent >= 100
+}
+
+func evaluateQuotaCheck(key apiKey) quotaCheckResult {
+	result := quotaCheckResult{ID: key.ID, Channel: activeChannel(key), Periods: []quotaPeriodCheck{}}
+	if result.Channel == "" {
+		result.Error = "尚未识别凭证来源，请选择使用渠道"
+		return result
+	}
+	if key.Quotas == nil {
+		result.Error = "尚未获取额度"
+		return result
+	}
+	var quota *keyQuota
+	if result.Channel == "vibe" {
+		quota = &key.Quotas.Vibe
+	} else {
+		quota = &key.Quotas.Studio
+	}
+	result.Currency = quota.Currency
+	result.PayAsYouGo = quota.PayAsYouGo
+	if quota.Error != "" {
+		result.Error = quota.Error
+		return result
+	}
+	if !quota.Available {
+		result.Error = quotaMonthlyUnknown
+		return result
+	}
+	result.Available = true
+	periods := make([]quotaPeriodCheck, 0, 1+len(quota.Windows))
+	periods = append(periods, quotaPeriodCheck{
+		Name: "month", Limit: quota.Limit, Used: quota.Used, Remaining: quota.Remaining,
+		UsedPercent: quota.UsedPercent, ResetAt: quota.ResetAt,
+		Exhausted: quotaPeriodExhausted(quota.Remaining, quota.UsedPercent),
+	})
+	for _, window := range quota.Windows {
+		periods = append(periods, quotaPeriodCheck{
+			Name: window.Name, Limit: window.Limit, Used: window.Used, Remaining: window.Remaining,
+			UsedPercent: window.UsedPercent, ResetAt: window.ResetAt,
+			Exhausted: quotaPeriodExhausted(window.Remaining, window.UsedPercent),
+		})
+	}
+	result.Periods = periods
+	for _, period := range periods {
+		if period.Exhausted {
+			result.OverLimit = true
+			break
+		}
+	}
+	result.Usable = !result.OverLimit
+	return result
+}
+
+// checkKeyQuota refreshes one credential and reports whether its active pool
+// has any monthly or inner-window limit exhausted.
+func checkKeyQuota(body []byte, callbackID string) ([]byte, error) {
+	var input struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(body, &input) != nil || strings.TrimSpace(input.ID) == "" {
+		return managementJSONStatus(http.StatusBadRequest, map[string]string{"error": "请选择凭证"})
+	}
+	key, err := refreshKeyQuotas(input.ID, true, callbackID)
+	if err != nil {
+		return mutationError(err)
+	}
+	return managementJSON(map[string]any{"check": evaluateQuotaCheck(key), "key": publicKey(key)})
+}
+
 type quotaRefreshFailure struct {
 	ID    string `json:"id"`
 	Error string `json:"error"`
