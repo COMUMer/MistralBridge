@@ -80,8 +80,8 @@
 <div class="pager"><span class="retention" id="logRetention"></span><select id="pageSize" aria-label="每页条数"><option value="25">25 条 / 页</option><option value="50" selected>50 条 / 页</option><option value="100">100 条 / 页</option></select><button type="button" class="btn" id="prevPage">‹ 上一页</button><span id="pageInfo">第 1 页，共 1 页</span><button type="button" class="btn" id="nextPage">下一页 ›</button></div>
 </section>
 <section id="page-keys" data-page="keys" role="tabpanel" aria-labelledby="tab-keys" hidden>
-<div class="toolbar"><input class="search" id="keySearch" type="search" aria-label="搜索凭证" placeholder="搜索凭证名称、密钥尾号或地址"><span class="count" id="keyCount">0 个凭证</span><button class="btn" id="refreshQuotas" type="button">↻ 刷新额度</button><button class="btn btn-primary" id="addKey" type="button">＋ 添加凭证</button></div>
-<div class="key-list" id="keyList"></div><p class="hint">凭证已接入 CPA 原生调度；权重、冷却及重试策略在 CPA 中配置。Vibe 与 Studio / API 分别显示额度，同一组织的密钥共享对应额度池。</p>
+<div class="toolbar"><input class="search" id="keySearch" type="search" aria-label="搜索凭证" placeholder="搜索凭证名称、密钥尾号或地址"><span class="count" id="keyCount">0 个凭证</span><button class="btn" id="refreshQuotas" type="button">↻ 刷新额度</button><button class="btn" id="enableAllKeys" type="button">全部启用</button><button class="btn" id="disableAllKeys" type="button">全部停用</button><button class="btn btn-primary" id="addKey" type="button">＋ 添加凭证</button></div>
+<div class="key-list" id="keyList"></div><p class="hint">凭证已接入 CPA 原生调度；权重、冷却及重试策略在 CPA 中配置。Vibe 与 Studio / API 分别显示月度和周度额度，同一组织的密钥共享对应额度池。</p>
 </section>
 <section id="page-models" data-page="models" role="tabpanel" aria-labelledby="tab-models" hidden>
 <div id="publishNotice" class="notice hidden"><span id="publishText">模型变更待同步到 CPA</span><button class="btn small" id="retryPublish" type="button">重新同步</button></div>

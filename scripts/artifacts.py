@@ -13,10 +13,6 @@ PLUGIN_ID = "mistral-bridge"
 PLATFORMS = (
     ("linux", "amd64", "ubuntu-22.04", "gcc", "python3"),
     ("linux", "arm64", "ubuntu-22.04-arm", "gcc", "python3"),
-    ("darwin", "amd64", "macos-15-intel", "clang", "python3"),
-    ("darwin", "arm64", "macos-15", "clang", "python3"),
-    ("windows", "amd64", "windows-2022", "gcc", "python"),
-    ("windows", "arm64", "windows-11-arm", "clang", "python"),
 )
 EXTENSIONS = {"linux": ".so", "darwin": ".dylib", "windows": ".dll"}
 

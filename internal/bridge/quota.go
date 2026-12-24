@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,19 +11,36 @@ import (
 	"time"
 )
 
+const (
+	quotaCacheTTL       = 5 * time.Minute
+	quotaRefreshWorkers = 12
+	quotaMonthlyUnknown = "上游未提供可用的月度预算"
+)
+
+type keyQuotaWindow struct {
+	Name        string  `json:"name"`
+	CountsFor   string  `json:"counts_for,omitempty"`
+	Limit       float64 `json:"limit"`
+	Used        float64 `json:"used"`
+	Remaining   float64 `json:"remaining"`
+	UsedPercent float64 `json:"used_percent"`
+	ResetAt     string  `json:"reset_at,omitempty"`
+}
+
 type keyQuota struct {
-	Plan        string    `json:"plan,omitempty"`
-	Kind        string    `json:"kind,omitempty"`
-	Available   bool      `json:"available"`
-	Limit       float64   `json:"limit"`
-	Used        float64   `json:"used"`
-	Remaining   float64   `json:"remaining"`
-	UsedPercent float64   `json:"used_percent"`
-	Currency    string    `json:"currency,omitempty"`
-	ResetAt     string    `json:"reset_at,omitempty"`
-	PayAsYouGo  bool      `json:"pay_as_you_go"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	Error       string    `json:"error,omitempty"`
+	Plan        string           `json:"plan,omitempty"`
+	Kind        string           `json:"kind,omitempty"`
+	Available   bool             `json:"available"`
+	Limit       float64          `json:"limit"`
+	Used        float64          `json:"used"`
+	Remaining   float64          `json:"remaining"`
+	UsedPercent float64          `json:"used_percent"`
+	Currency    string           `json:"currency,omitempty"`
+	ResetAt     string           `json:"reset_at,omitempty"`
+	Windows     []keyQuotaWindow `json:"windows,omitempty"`
+	PayAsYouGo  bool             `json:"pay_as_you_go"`
+	UpdatedAt   time.Time        `json:"updated_at"`
+	Error       string           `json:"error,omitempty"`
 }
 
 type keyQuotas struct {
@@ -101,6 +119,86 @@ func refreshQuota(body []byte, callbackID string) ([]byte, error) {
 	return managementJSON(publicKey(key))
 }
 
+type quotaRefreshFailure struct {
+	ID    string `json:"id"`
+	Error string `json:"error"`
+}
+
+// refreshQuotasBatch refreshes many credentials with bounded concurrency. The
+// console still uses the single-key endpoint for one-card refreshes; native
+// quota providers share refreshKeyQuotas' per-key lock and five-minute cache.
+func refreshQuotasBatch(body []byte, callbackID string) ([]byte, error) {
+	var input struct {
+		IDs   []string `json:"ids"`
+		Force bool     `json:"force"`
+	}
+	if len(bytes.TrimSpace(body)) > 0 && json.Unmarshal(body, &input) != nil {
+		return managementJSONStatus(http.StatusBadRequest, map[string]string{"error": "额度刷新参数无效"})
+	}
+	snapshot := currentState()
+	wanted := make(map[string]bool, len(input.IDs))
+	for _, id := range input.IDs {
+		if id != "" {
+			wanted[id] = true
+		}
+	}
+	ids := make([]string, 0, len(snapshot.Keys))
+	for _, key := range snapshot.Keys {
+		if len(wanted) == 0 || wanted[key.ID] {
+			ids = append(ids, key.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return managementJSON(map[string]any{"keys": []safeKey{}})
+	}
+	workers := min(quotaRefreshWorkers, len(ids))
+	jobs := make(chan string, len(ids))
+	for _, id := range ids {
+		jobs <- id
+	}
+	close(jobs)
+	type result struct {
+		id  string
+		key apiKey
+		err error
+	}
+	results := make(chan result, len(ids))
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for id := range jobs {
+				key, err := refreshKeyQuotas(id, input.Force, callbackID)
+				results <- result{id: id, key: key, err: err}
+			}
+		}()
+	}
+	wg.Wait()
+	close(results)
+	refreshed := make(map[string]apiKey, len(ids))
+	failures := make([]quotaRefreshFailure, 0)
+	for result := range results {
+		if result.err != nil {
+			failures = append(failures, quotaRefreshFailure{ID: result.id, Error: result.err.Error()})
+			continue
+		}
+		refreshed[result.id] = result.key
+	}
+	settings := currentState()
+	keys := make([]safeKey, 0, len(refreshed))
+	for _, id := range ids {
+		if key, ok := refreshed[id]; ok {
+			keys = append(keys, publicKeyFromState(settings, key))
+		}
+	}
+	response := map[string]any{"keys": keys}
+	if len(failures) > 0 {
+		response["errors"] = failures
+	}
+	return managementJSON(response)
+}
+
 // Both the plugin console and CPA's quota provider share persistence and cache.
 func refreshKeyQuotas(id string, force bool, callbackID string, nativeProxy ...string) (apiKey, error) {
 	lock, _ := quotaLocks.LoadOrStore(id, &sync.Mutex{})
@@ -109,9 +207,9 @@ func refreshKeyQuotas(id string, force bool, callbackID string, nativeProxy ...s
 	defer mutex.Unlock()
 	key, ok := getKey(id)
 	if !ok {
-		return apiKey{}, &statusError{404, "凭证不存在"}
+		return apiKey{}, &statusError{Status: 404, Message: "凭证不存在"}
 	}
-	if key.Quotas != nil && time.Since(key.Quotas.UpdatedAt) < 5*time.Minute && !force {
+	if key.Quotas != nil && time.Since(key.Quotas.UpdatedAt) < quotaCacheTTL && !force {
 		return key, nil
 	}
 	if len(nativeProxy) > 0 {
@@ -249,28 +347,113 @@ func fetchKeyQuotas(key apiKey, callbackID string) (keyQuotas, string, error) {
 	return quotas, source, nil
 }
 
+type budgetWindowDetail struct {
+	Name            string   `json:"name"`
+	CountsFor       string   `json:"counts_for"`
+	Amount          *float64 `json:"amount"`
+	Used            *float64 `json:"used"`
+	UsagePercentage *float64 `json:"usage_percentage"`
+	ResetsAt        string   `json:"resets_at"`
+}
+
 func parseBudget(raw json.RawMessage, kind, plan string, payg bool, now time.Time) keyQuota {
 	quota := keyQuota{Kind: kind, Plan: plan, PayAsYouGo: payg, UpdatedAt: now}
 	var detail struct {
-		Limit      *float64 `json:"initial_budget"`
-		Percentage *float64 `json:"usage_percentage"`
-		Currency   string   `json:"currency"`
-		ResetAt    string   `json:"reset_at"`
-		Payg       *bool    `json:"payg_enabled"`
+		Limit      *float64             `json:"initial_budget"`
+		Percentage *float64             `json:"usage_percentage"`
+		Currency   string               `json:"currency"`
+		ResetAt    string               `json:"reset_at"`
+		Payg       *bool                `json:"payg_enabled"`
+		Windows    []budgetWindowDetail `json:"windows"`
 	}
-	if json.Unmarshal(raw, &detail) != nil || detail.Limit == nil || detail.Percentage == nil || *detail.Limit < 0 {
-		quota.Error = "上游未提供可用的月度预算"
+	if json.Unmarshal(raw, &detail) != nil {
+		quota.Error = quotaMonthlyUnknown
 		return quota
 	}
-	quota.Available = true
-	quota.Limit = *detail.Limit
-	quota.UsedPercent = max(0, *detail.Percentage)
-	quota.Used = quota.Limit * quota.UsedPercent / 100
-	quota.Remaining = max(0, quota.Limit-quota.Used)
-	quota.Currency = detail.Currency
-	quota.ResetAt = detail.ResetAt
 	if detail.Payg != nil {
 		quota.PayAsYouGo = *detail.Payg
 	}
+	quota.Currency = strings.TrimSpace(detail.Currency)
+	if detail.Limit != nil && detail.Percentage != nil && *detail.Limit >= 0 {
+		quota.Available = true
+		quota.Limit = *detail.Limit
+		quota.UsedPercent = max(0, *detail.Percentage)
+		quota.Used = quota.Limit * quota.UsedPercent / 100
+		quota.Remaining = max(0, quota.Limit-quota.Used)
+		quota.ResetAt = detail.ResetAt
+	}
+	windows := make([]keyQuotaWindow, 0, len(detail.Windows))
+	indexes := make(map[string]int, len(detail.Windows))
+	scores := make(map[string]int, len(detail.Windows))
+	for _, win := range detail.Windows {
+		name := strings.ToLower(strings.TrimSpace(win.Name))
+		if name == "" {
+			continue
+		}
+		if name == "month" || name == "member_month" {
+			if quota.ResetAt == "" {
+				quota.ResetAt = win.ResetsAt
+			}
+			if !quota.Available && win.Amount != nil && win.UsagePercentage != nil && *win.Amount >= 0 {
+				quota.Available = true
+				quota.Limit = *win.Amount
+				quota.UsedPercent = max(0, *win.UsagePercentage)
+				quota.Used = quota.Limit * quota.UsedPercent / 100
+				if win.Used != nil {
+					quota.Used = max(0, *win.Used)
+				}
+				quota.Remaining = max(0, quota.Limit-quota.Used)
+				quota.ResetAt = win.ResetsAt
+			}
+			continue
+		}
+		if win.Amount == nil || win.UsagePercentage == nil || *win.Amount < 0 {
+			continue
+		}
+		usedPercent := max(0, *win.UsagePercentage)
+		used := *win.Amount * usedPercent / 100
+		if win.Used != nil {
+			used = max(0, *win.Used)
+		}
+		window := keyQuotaWindow{
+			Name:        name,
+			CountsFor:   strings.TrimSpace(win.CountsFor),
+			Limit:       *win.Amount,
+			Used:        used,
+			Remaining:   max(0, *win.Amount-used),
+			UsedPercent: usedPercent,
+			ResetAt:     win.ResetsAt,
+		}
+		score := windowPreference(window.CountsFor)
+		if index, exists := indexes[name]; exists {
+			if score > scores[name] {
+				windows[index] = window
+				scores[name] = score
+			}
+			continue
+		}
+		indexes[name] = len(windows)
+		scores[name] = score
+		windows = append(windows, window)
+	}
+	quota.Windows = windows
+	if !quota.Available {
+		quota.Error = quotaMonthlyUnknown
+	}
 	return quota
+}
+
+// Mistral may expose the same window for several scopes. A key's own usage is
+// the most relevant display, followed by its seat and then the organization.
+func windowPreference(countsFor string) int {
+	switch strings.ToLower(strings.TrimSpace(countsFor)) {
+	case "user":
+		return 3
+	case "member":
+		return 2
+	case "customer":
+		return 1
+	default:
+		return 0
+	}
 }

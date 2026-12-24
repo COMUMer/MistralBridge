@@ -27,7 +27,7 @@ const (
 )
 
 // Release builds set this to the tag version with -ldflags -X.
-var pluginVersion = "0.5.0"
+var pluginVersion = "0.5.1"
 
 var pluginLogoURI = "data:image/png;base64," + base64.StdEncoding.EncodeToString(web.Logo)
 
@@ -351,6 +351,7 @@ func managementRoutes() []map[string]string {
 		{"PATCH", "/plugins/mistral-bridge/keys/toggle"},
 		{"DELETE", "/plugins/mistral-bridge/keys/delete"},
 		{"POST", "/plugins/mistral-bridge/keys/test"},
+		{"POST", "/plugins/mistral-bridge/keys/quota/refresh"},
 		{"POST", "/plugins/mistral-bridge/models/sync"},
 		{"POST", "/plugins/mistral-bridge/models"},
 		{"DELETE", "/plugins/mistral-bridge/models/delete"},
@@ -409,6 +410,8 @@ func routeManagement(raw []byte) ([]byte, error) {
 		return switchKeyChannel(req.Body)
 	case method == http.MethodPost && path == "/keys/quota":
 		return refreshQuota(req.Body, req.HostCallbackID)
+	case method == http.MethodPost && path == "/keys/quota/refresh":
+		return refreshQuotasBatch(req.Body, req.HostCallbackID)
 	case method == http.MethodGet && path == "/stats":
 		return queryHistoricalStats(req.Query)
 	case method == http.MethodDelete && path == "/stats":
@@ -435,14 +438,7 @@ func routeManagement(raw []byte) ([]byte, error) {
 		_ = json.Unmarshal(req.Body, &input)
 		return testKey(input.ID, req.HostCallbackID)
 	case method == http.MethodPatch && path == "/keys/toggle":
-		var input struct {
-			ID      string `json:"id"`
-			Enabled *bool  `json:"enabled"`
-		}
-		if err := json.Unmarshal(req.Body, &input); err != nil || strings.TrimSpace(input.ID) == "" {
-			return managementJSONStatus(http.StatusBadRequest, map[string]string{"error": "key id is required"})
-		}
-		return toggleKey(input.ID, input.Enabled)
+		return toggleKey(req.Body)
 	case method == http.MethodDelete && path == "/keys/delete":
 		var input struct {
 			ID string `json:"id"`
@@ -647,18 +643,44 @@ func deleteKey(id string) ([]byte, error) {
 	return managementJSON(publicState())
 }
 
-func toggleKey(id string, enabled *bool) ([]byte, error) {
+func toggleKey(body []byte) ([]byte, error) {
+	var input struct {
+		ID      string   `json:"id"`
+		IDs     []string `json:"ids"`
+		Enabled *bool    `json:"enabled"`
+	}
+	if json.Unmarshal(body, &input) != nil || (strings.TrimSpace(input.ID) == "" && len(input.IDs) == 0) {
+		return managementJSONStatus(http.StatusBadRequest, map[string]string{"error": "请选择凭证"})
+	}
+	selected := make(map[string]bool, len(input.IDs)+1)
+	if id := strings.TrimSpace(input.ID); id != "" {
+		selected[id] = true
+	}
+	for _, id := range input.IDs {
+		if id = strings.TrimSpace(id); id != "" {
+			selected[id] = true
+		}
+	}
+	if len(selected) == 0 {
+		return managementJSONStatus(http.StatusBadRequest, map[string]string{"error": "请选择凭证"})
+	}
 	err := mutateState(func(s *pluginState) error {
+		found := 0
 		for i := range s.Keys {
-			if s.Keys[i].ID == id {
+			if !selected[s.Keys[i].ID] {
+				continue
+			}
+			found++
+			if input.Enabled != nil {
+				s.Keys[i].Enabled = *input.Enabled
+			} else {
 				s.Keys[i].Enabled = !nativeEnabled(s.Keys[i])
-				if enabled != nil {
-					s.Keys[i].Enabled = *enabled
-				}
-				return nil
 			}
 		}
-		return &statusError{404, "凭证不存在"}
+		if found != len(selected) {
+			return &statusError{404, "凭证不存在"}
+		}
+		return nil
 	})
 	if err != nil {
 		return mutationError(err)
@@ -909,7 +931,7 @@ func publicState() map[string]any {
 	snapshot := currentState()
 	keys := make([]safeKey, 0, len(snapshot.Keys))
 	for _, key := range snapshot.Keys {
-		keys = append(keys, publicKey(key))
+		keys = append(keys, publicKeyFromState(snapshot, key))
 	}
 	stateMu.RLock()
 	published := publishedRevision
@@ -918,6 +940,10 @@ func publicState() map[string]any {
 }
 
 func publicKey(key apiKey) safeKey {
+	return publicKeyFromState(currentState(), key)
+}
+
+func publicKeyFromState(settings pluginState, key apiKey) safeKey {
 	last := key.Secret
 	if len(last) > 4 {
 		last = last[len(last)-4:]
@@ -926,7 +952,7 @@ func publicKey(key apiKey) safeKey {
 	if channel == "" {
 		channel = "auto"
 	}
-	return safeKey{keyProxyView: publicKeyProxy(currentState(), key), ID: key.ID, Label: key.Label, Masked: "••••" + last, BaseURL: key.BaseURL, Enabled: nativeEnabled(key), Priority: nativePriority(key), Channel: channel, Source: keySource(key), ActiveChannel: activeChannel(key), Quotas: key.Quotas, Quota: selectedQuota(key), CreatedAt: key.CreatedAt}
+	return safeKey{keyProxyView: publicKeyProxy(settings, key), ID: key.ID, Label: key.Label, Masked: "••••" + last, BaseURL: key.BaseURL, Enabled: nativeEnabled(key), Priority: nativePriority(key), Channel: channel, Source: keySource(key), ActiveChannel: activeChannel(key), Quotas: key.Quotas, Quota: selectedQuota(key), CreatedAt: key.CreatedAt}
 }
 
 func managementJSON(value any) ([]byte, error) {
@@ -1174,7 +1200,7 @@ func handleManagement(raw []byte) ([]byte, error) {
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return nil, err
 	}
-	mutation := req.Method != http.MethodGet && (strings.Contains(req.Path, "/keys") || strings.Contains(req.Path, "/models") || strings.HasSuffix(req.Path, "/proxies")) && !strings.HasSuffix(req.Path, "/quota") && !strings.HasSuffix(req.Path, "/test")
+	mutation := req.Method != http.MethodGet && (strings.Contains(req.Path, "/keys") || strings.Contains(req.Path, "/models") || strings.HasSuffix(req.Path, "/proxies")) && !strings.Contains(req.Path, "/keys/quota") && !strings.HasSuffix(req.Path, "/keys/test")
 	if mutation {
 		nativeEditMu.Lock()
 		defer nativeEditMu.Unlock()
@@ -1196,8 +1222,13 @@ func handleManagement(raw []byte) ([]byte, error) {
 	var env envelope
 	var result managementResponse
 	if json.Unmarshal(response, &env) == nil && json.Unmarshal(env.Result, &result) == nil && result.StatusCode < 300 && mutation {
-		if err := syncNativeAuths(&before, false); err != nil {
+		if err := syncNativeAuthsAfterMutation(&before); err != nil {
 			return nativeManagementError(err)
+		}
+		if strings.HasSuffix(strings.TrimRight(req.Path, "/"), "/keys/toggle") {
+			if refreshed, err := managementJSON(publicState()); err == nil {
+				return refreshed, nil
+			}
 		}
 	}
 	return response, err

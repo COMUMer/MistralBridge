@@ -42,7 +42,7 @@ flowchart LR
 | `thinking_applier` | 将 CPA 思考级别写入请求字段 |
 | `management_api` | 注册控制台页面与管理路由 |
 | `usage_plugin` | 注册用量回调，目前返回空结果 |
-| `quota_provider` | 将双池计费额度转换为 CPA 原生套餐、金额摘要与额度组 |
+| `quota_provider` | 将双池计费额度（月度、周度及其他 `windows` 周期）转换为 CPA 原生套餐、金额摘要与额度组 |
 
 `executor.count_tokens` 返回 HTTP 501，因为当前上游路由不提供此插件能力。
 
@@ -106,11 +106,13 @@ flowchart LR
 
 ## 凭证与额度
 
-凭证记录包含名称、API Key、上游 API 地址、启用状态、优先级、创建时间、创建来源 `source`、使用渠道 `channel` 和双池额度 `quotas`。API Key 保存在本地 `state.json`。管理 API 返回的 `safeKey` 不包含原始 Key，只返回尾号掩码和供控制台管理使用的公开字段。
+凭证记录包含名称、API Key、上游 API 地址、启用状态、优先级、创建时间、创建来源 `source`、使用渠道 `channel` 和双池额度 `quotas`。每个池保留月度字段（`limit`、`used`、`remaining`、`used_percent`、`reset_at`），并将 Mistral 预算响应 `windows` 中的周度及其他周期（如 `5h`）归一化到 `windows` 列表；同一周期名称存在多个计量范围时优先 `user`，其次 `member`，最后 `customer`。API Key 保存在本地 `state.json`。管理 API 返回的 `safeKey` 不包含原始 Key，只返回尾号掩码和供控制台管理使用的公开字段。
 
 渠道可选 `auto`、`vibe`、`studio`；旧记录未配置渠道时按创建来源选择，`chat` 对应 Vibe，`api` 对应 Studio。创建来源未知时自动模式保持原请求，页面提示可手动选择。普通和流式聊天请求在协议转换后统一处理渠道：Vibe 覆盖 `metadata.call_source` 为 `vibe_code`，Studio 移除该键；其他 metadata 保留，空 metadata 对象移除。改变标记的值不能用于强制 Studio 计费。Studio 路径使用上游默认计费，实测 Vibe 来源 Key 仍可能扣 Vibe 池，因此页面标识当前请求渠道，并为此配置显示扣费提示。
 
-连接测试通过所选凭证请求模型目录。额度查询只对 Mistral 官方 HTTPS 主机启用，并按插件代理配置选择独立 HTTP 通道或 CPA HTTP 回调，请求 Vibe 身份、预算和订阅接口。`whoami.plan_type` 保存创建来源，身份查询失败不阻断双池预算查询。`quotas.vibe` 与 `quotas.studio` 分别读取 `vibe_budget`、`api_budget`，按量付费设置也按池解析。额度刷新按凭证 ID 合并并发请求，5 分钟内默认复用已有结果。单池失败保留该池上次成功结果与时间，并附带最新错误；并发切换渠道不会被额度刷新覆盖。保留旧 `quota` 字段作为当前请求渠道的预算视图，旧单池缓存不会误用于另一个池。
+连接测试通过所选凭证请求模型目录。额度查询只对 Mistral 官方 HTTPS 主机启用，并按插件代理配置选择独立 HTTP 通道或 CPA HTTP 回调，请求 Vibe 身份、预算和订阅接口。`whoami.plan_type` 保存创建来源，身份查询失败不阻断双池预算查询。`quotas.vibe` 与 `quotas.studio` 分别读取 `vibe_budget`、`api_budget`：顶层 `initial_budget` 与 `usage_percentage` 作为月度额度，`windows` 数组解析为周度、`5h` 等额外周期（缺少顶层月度字段时可从 `name=month` 的窗口回退），按量付费设置也按池解析。额度刷新按凭证 ID 合并并发请求，5 分钟内默认复用已有结果。批量刷新入口使用最多 12 个工作协程并发拉取多个凭证，汇总结果与失败信息一次性返回；控制台不再为每个凭证各发一个请求。单池失败保留该池上次成功结果与时间，并附带最新错误；并发切换渠道不会被额度刷新覆盖。保留旧 `quota` 字段作为当前请求渠道的预算视图，旧单池缓存不会误用于另一个池。
+
+原生凭证引用文件的同步只处理本次变更涉及的 Key（模型映射或模型绑定变化时更新全部 Key 的 `bridge_models_revision`）；启用、停用和编辑不再为此读取或重写所有 CPA 凭证文件。控制台在批量或单条启停后直接使用响应中的最新状态，不再重新请求 `/state` 触发全量同步。
 
 `PATCH /proxy` 接收 `proxy_url` 字符串；空字符串恢复沿用 CPA 配置。配置经过协议、主机和端口校验，并通过现有原子状态写入持久化；保存失败时回滚。代理支持 URL 中的认证信息，设置页直接显示地址。聊天请求开始时读取代理配置快照，保存变更不切换正在进行的流。代理 Transport 复用连接，切换配置或插件关闭时清理空闲连接。
 
@@ -126,9 +128,11 @@ flowchart LR
 | `GET /request-edit/debug-records` | 搜索、分页返回仍有调试明细的记录元数据 |
 | `GET /request-edit/debug-record?id=...&kind=...` | 默认读取真实原始请求，可显式选择执行器输入或上游请求，不读取完整响应，不调用上游 |
 | `POST /keys`、`PATCH /keys` | 添加或编辑凭证 |
-| `POST /keys/test`、`POST /keys/quota` | 测试凭证或刷新额度 |
+| `POST /keys/test`、`POST /keys/quota` | 测试凭证或刷新单个凭证额度 |
+| `POST /keys/quota/refresh` | 按 `ids`（省略时为全部）并发刷新多个凭证额度，支持 `force` 跳过 5 分钟缓存 |
 | `PATCH /keys/channel` | 持久化渠道切换，保留凭证其他设置、创建来源与双池额度 |
-| `PATCH /keys/toggle`、`DELETE /keys/delete` | 启用、停用或删除凭证 |
+| `PATCH /keys/toggle` | 接受单个 `id` 或 `ids` 数组批量启用、停用凭证，并返回最新公开状态 |
+| `DELETE /keys/delete` | 删除凭证并解除模型绑定 |
 | `POST /models/sync` | 从上游拉取候选模型目录 |
 | `POST /models`、`PATCH /models` | 添加或编辑映射，或批量切换启用状态 |
 | `DELETE /models/delete` | 删除映射 |
@@ -174,9 +178,9 @@ CPA v8.0.78 的 Responses 调用实际可能保留原始 `OriginalRequest`，同
 
 构建需要 Go 1.26.11 和目标平台 C 编译器。插件使用 `-buildmode=c-shared` 生成 CPA 可加载的动态库。Linux 构建基线为 Ubuntu 22.04 和 glibc 2.35，amd64 使用 `GOAMD64=v1`，arm64 使用 `GOARM64=v8.0`。
 
-核心校验包括 Go 格式检查、前端 JavaScript 语法检查、发布工具单元测试、Go 测试、`go vet`、动态库 C ABI 加载及插件注册版本验证。Windows ARM64 不运行 race 检测。测试和构建细节维护在 [build.yml](../.github/workflows/build.yml) 和 [scripts](../scripts)。
+核心校验包括 Go 格式检查、前端 JavaScript 语法检查、发布工具单元测试、Go 测试、`go vet`、动态库 C ABI 加载及插件注册版本验证。测试和构建细节维护在 [build.yml](../.github/workflows/build.yml) 和 [scripts](../scripts)。
 
-发布工作流固定使用 Go 1.26.11。推送到 `main` 会为 Linux、macOS 和 Windows 的 amd64、arm64 构建六个平台包。单平台包保留 7 天，合并后的完整产物保留 14 天。推送 `vX.Y.Z` 数字版本 tag 会创建 Release 草稿。每个 ZIP 只包含对应动态库，平台资产名为 `mistral-bridge_<version>_<goos>_<goarch>.zip`，发布集合同时提供 `checksums.txt`。
+当前 fork 的发布工作流固定使用 Go 1.26.11，只构建 Ubuntu 的 amd64 / arm64 两个平台包。推送到 `main` 会为两个 Linux 架构构建单平台包；单平台包保留 7 天，合并后的完整产物保留 14 天。推送 `vX.Y.Z` 数字版本 tag 会创建 Release 草稿。每个 ZIP 只包含对应动态库，平台资产名为 `mistral-bridge_<version>_<goos>_<goarch>.zip`，发布集合同时提供 `checksums.txt`。其他平台可在各自原生环境按相同命令自行构建。
 
 手动安装时，将动态库放入 CPA 插件目录对应的平台和架构目录，例如 Linux amd64 使用 `plugins/linux/amd64/mistral-bridge.so`。在 CPA 配置中启用 `mistral-bridge` 后重启 CPA。Docker 部署需要持久化插件目录和 `<auth-dir>` 数据目录。更多面向使用者的安装步骤见 [README](../README.md)。
 

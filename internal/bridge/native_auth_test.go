@@ -3,6 +3,7 @@ package bridge
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -210,6 +211,100 @@ func TestNativeErrorEnvelope(t *testing.T) {
 		_ = json.Unmarshal(ExecutorErrorEnvelope(test.err), &env)
 		if !reflect.DeepEqual([]any{env.Error.Code, env.Error.HTTPStatus, env.Error.RetryAfterSeconds}, []any{test.code, test.status, test.wait}) {
 			t.Fatalf("error envelope %+v", env.Error)
+		}
+	}
+}
+
+func TestNativeSyncAfterMutationTouchesOnlyChangedKeys(t *testing.T) {
+	isolatedState(t)
+	nativeAuthEnabled.Store(true)
+	t.Cleanup(func() { nativeAuthEnabled.Store(false); nativeAuthRoot.Store("") })
+	state.Keys = []apiKey{
+		{ID: "one", Label: "One", Secret: "s1", Enabled: true},
+		{ID: "two", Label: "Two", Secret: "s2", Enabled: true},
+		{ID: "three", Label: "Three", Secret: "s3", Enabled: true},
+	}
+	files := map[string]map[string]any{}
+	counts := struct {
+		list, get, save int
+		getNames        map[string]int
+		saveNames       map[string]int
+	}{getNames: map[string]int{}, saveNames: map[string]int{}}
+	hostCall = func(method string, payload any) (json.RawMessage, error) {
+		encoded, _ := json.Marshal(payload)
+		var input map[string]json.RawMessage
+		_ = json.Unmarshal(encoded, &input)
+		switch method {
+		case "host.auth.list":
+			counts.list++
+			rows := make([]map[string]string, 0, len(files))
+			for name := range files {
+				rows = append(rows, map[string]string{"name": name, "auth_index": name})
+			}
+			return json.Marshal(map[string]any{"files": rows})
+		case "host.auth.get":
+			counts.get++
+			var index string
+			_ = json.Unmarshal(input["auth_index"], &index)
+			counts.getNames[index]++
+			return json.Marshal(map[string]any{"json": files[index]})
+		case "host.auth.save":
+			counts.save++
+			var name string
+			_ = json.Unmarshal(input["name"], &name)
+			var doc map[string]any
+			_ = json.Unmarshal(input["json"], &doc)
+			files[name] = doc
+			counts.saveNames[name]++
+			return json.RawMessage(`{}`), nil
+		}
+		return nil, errors.New("unexpected host call " + method)
+	}
+	reset := func() {
+		counts.list, counts.get, counts.save = 0, 0, 0
+		counts.getNames = map[string]int{}
+		counts.saveNames = map[string]int{}
+	}
+	if err := syncNativeAuths(nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if counts.save != 3 || len(files) != 3 {
+		t.Fatalf("initial sync saves=%d files=%d", counts.save, len(files))
+	}
+	nameOne, nameTwo, nameThree := nativeAuthFile("one"), nativeAuthFile("two"), nativeAuthFile("three")
+	beforeOne, beforeThree := files[nameOne]["disabled"], files[nameThree]["disabled"]
+	reset()
+	response := managementCall(t, "PATCH", "/keys/toggle", `{"id":"two","enabled":false}`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatal(string(response.Body))
+	}
+	if counts.list != 1 || counts.get != 1 || counts.save != 1 || counts.getNames[nameTwo] != 1 || counts.saveNames[nameTwo] != 1 {
+		t.Fatalf("single toggle touched other auth files: %+v", counts)
+	}
+	if files[nameTwo]["disabled"] != true || files[nameOne]["disabled"] != beforeOne || files[nameThree]["disabled"] != beforeThree {
+		t.Fatalf("toggle state mismatch: %+v", files)
+	}
+	reset()
+	response = managementCall(t, "PATCH", "/keys/toggle", `{"ids":["one","three"],"enabled":false}`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatal(string(response.Body))
+	}
+	if counts.list != 1 || counts.get != 2 || counts.save != 2 || counts.getNames[nameOne] != 1 || counts.getNames[nameThree] != 1 || counts.saveNames[nameOne] != 1 || counts.saveNames[nameThree] != 1 || counts.getNames[nameTwo] != 0 {
+		t.Fatalf("bulk toggle touched unexpected auth files: %+v", counts)
+	}
+	if files[nameOne]["disabled"] != true || files[nameThree]["disabled"] != true {
+		t.Fatalf("bulk toggle state mismatch: %+v", files)
+	}
+	var keys struct {
+		Keys []safeKey `json:"keys"`
+	}
+	_ = json.Unmarshal(response.Body, &keys)
+	if len(keys.Keys) != 3 {
+		t.Fatal("bulk toggle response missing keys")
+	}
+	for _, key := range keys.Keys {
+		if key.Enabled {
+			t.Fatalf("toggle response still reports %s as enabled", key.ID)
 		}
 	}
 }

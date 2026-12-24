@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -203,6 +204,67 @@ func refreshNativeAuth(raw []byte) ([]byte, error) {
 // Called only outside state locks: host.auth.save may re-enter auth.parse and
 // model.for_auth synchronously. Preserve all host-owned metadata on every save.
 func syncNativeAuths(before *pluginState, force bool) error {
+	return syncNativeAuthsFiltered(before, force, nil, true)
+}
+
+// Most console mutations affect one key or some credentials. Read and write
+// only those reference files instead of every CPA credential; model changes
+// still touch all files so CPA notices the new models revision.
+func syncNativeAuthsAfterMutation(before *pluginState) error {
+	if !nativeAuthEnabled.Load() {
+		return nil
+	}
+	if before == nil {
+		return syncNativeAuths(nil, false)
+	}
+	current := currentState()
+	previous := make(map[string]apiKey, len(before.Keys))
+	for _, key := range before.Keys {
+		previous[key.ID] = key
+	}
+	only := make(map[string]bool)
+	removed := false
+	currentIDs := make(map[string]bool, len(current.Keys))
+	for _, key := range current.Keys {
+		currentIDs[key.ID] = true
+		old, exists := previous[key.ID]
+		if !exists {
+			only[key.ID] = true
+			continue
+		}
+		if nativeKeySettingsChanged(old, key) || nativeKeyProxyChanged(*before, current, old, key) {
+			only[key.ID] = true
+		}
+	}
+	for id := range previous {
+		if !currentIDs[id] {
+			removed = true
+			break
+		}
+	}
+	if modelRevision(before.Models) != modelRevision(current.Models) {
+		return syncNativeAuthsFiltered(before, false, nil, removed)
+	}
+	if len(only) > 0 {
+		return syncNativeAuthsFiltered(before, false, only, removed)
+	}
+	if removed {
+		return syncNativeAuthsFiltered(before, false, map[string]bool{}, true)
+	}
+	return nil
+}
+
+func nativeKeySettingsChanged(old, current apiKey) bool {
+	return old.Label != current.Label || old.Priority != current.Priority || old.Enabled != current.Enabled || old.ProxyMode != current.ProxyMode || old.ProxyID != current.ProxyID
+}
+
+func nativeKeyProxyChanged(before, current pluginState, old, next apiKey) bool {
+	oldProxy, oldErr := configuredKeyProxy(before, old)
+	newProxy, newErr := configuredKeyProxy(current, next)
+	return (oldErr == nil) != (newErr == nil) || oldProxy != newProxy
+}
+
+func syncNativeAuthsFiltered(before *pluginState, force bool, only map[string]bool, removeStale bool) error {
 	if !nativeAuthEnabled.Load() {
 		return nil
 	}
@@ -248,54 +310,23 @@ func syncNativeAuths(before *pluginState, force bool) error {
 			previous[key.ID] = key
 		}
 	}
-	current := make(map[string]bool)
+	revision := modelRevision(snapshot.Models)
+	currentNames := make(map[string]bool, len(snapshot.Keys))
 	for _, key := range snapshot.Keys {
-		name := nativeAuthFile(key.ID)
-		current[name] = true
-		doc := map[string]any{"type": pluginID, "bridge_managed": true, "bridge_key_id": key.ID, "label": key.Label, "priority": key.Priority, "disabled": !key.Enabled}
-		index, existing := files[name]
-		if existing {
-			loaded, err := readNativeFile(name, index)
-			if err != nil {
-				return err
-			}
-			if authString(loaded, "bridge_key_id") != key.ID || !authBool(loaded, "bridge_managed") {
-				return fmt.Errorf("CPA credential filename collision: %s", name)
-			}
-			doc = loaded
-			if old, ok := previous[key.ID]; ok {
-				if old.Label != key.Label {
-					doc["label"] = key.Label
-				}
-				if old.Priority != key.Priority {
-					doc["priority"] = key.Priority
-				}
-				if old.Enabled != key.Enabled {
-					doc["disabled"] = !key.Enabled
-				}
-			}
-		}
-		old, hadOld := previous[key.ID]
-		proxyChanged, err := syncNativeKeyProxy(doc, key, snapshot, old, hadOld, existing)
-		if err != nil {
-			return err
-		}
-		savedRevision := authString(doc, "bridge_models_revision")
-		// A revision change makes CPA refresh model eligibility, including bindings.
-		doc["bridge_models_revision"] = modelRevision(snapshot.Models)
-		encoded, _ := json.Marshal(doc)
-		if existing && index != "" && before == nil && !force && !proxyChanged && savedRevision == modelRevision(snapshot.Models) {
-			nativeMetadata.Store(key.ID, doc)
+		currentNames[nativeAuthFile(key.ID)] = true
+		if only != nil && !only[key.ID] {
 			continue
 		}
-		if _, err := hostCall("host.auth.save", map[string]any{"name": name, "json": json.RawMessage(encoded)}); err != nil {
-			return fmt.Errorf("save CPA credential %s: %w", name, err)
+		if err := syncNativeAuthKey(snapshot, previous, files, key, force, revision); err != nil {
+			return err
 		}
-		nativeMetadata.Store(key.ID, doc)
+	}
+	if !removeStale {
+		return nil
 	}
 	// Only remove files bearing our ownership marker and deterministic name.
 	for name, index := range files {
-		if current[name] || !strings.HasPrefix(name, pluginID+"-") {
+		if currentNames[name] || !strings.HasPrefix(name, pluginID+"-") {
 			continue
 		}
 		doc, err := readNativeFile(name, index)
@@ -326,6 +357,51 @@ func syncNativeAuths(before *pluginState, force bool) error {
 		}
 		nativeMetadata.Delete(id)
 	}
+	return nil
+}
+
+func syncNativeAuthKey(snapshot pluginState, previous map[string]apiKey, files map[string]string, key apiKey, force bool, revision string) error {
+	name := nativeAuthFile(key.ID)
+	index, existing := files[name]
+	doc := map[string]any{"type": pluginID, "bridge_managed": true, "bridge_key_id": key.ID, "label": key.Label, "priority": key.Priority, "disabled": !key.Enabled}
+	original := []byte(nil)
+	if existing {
+		loaded, err := readNativeFile(name, index)
+		if err != nil {
+			return err
+		}
+		if authString(loaded, "bridge_key_id") != key.ID || !authBool(loaded, "bridge_managed") {
+			return fmt.Errorf("CPA credential filename collision: %s", name)
+		}
+		doc = loaded
+		original, _ = json.Marshal(loaded)
+		if old, ok := previous[key.ID]; ok {
+			if old.Label != key.Label {
+				doc["label"] = key.Label
+			}
+			if old.Priority != key.Priority {
+				doc["priority"] = key.Priority
+			}
+			if old.Enabled != key.Enabled {
+				doc["disabled"] = !key.Enabled
+			}
+		}
+	}
+	old, hadOld := previous[key.ID]
+	if _, err := syncNativeKeyProxy(doc, key, snapshot, old, hadOld, existing); err != nil {
+		return err
+	}
+	// A revision change makes CPA refresh model eligibility, including bindings.
+	doc["bridge_models_revision"] = revision
+	encoded, _ := json.Marshal(doc)
+	if existing && index != "" && !force && bytes.Equal(original, encoded) {
+		nativeMetadata.Store(key.ID, doc)
+		return nil
+	}
+	if _, err := hostCall("host.auth.save", map[string]any{"name": name, "json": json.RawMessage(encoded)}); err != nil {
+		return fmt.Errorf("save CPA credential %s: %w", name, err)
+	}
+	nativeMetadata.Store(key.ID, doc)
 	return nil
 }
 
@@ -373,16 +449,26 @@ func nativeEnabled(key apiKey) bool {
 // plugin snapshot. Unrelated edits do not rewrite CPA's scheduling policy.
 func nativeEditBaseline(before *pluginState, body []byte, toggle bool) {
 	var input struct {
-		ID        string  `json:"id"`
-		Enabled   *bool   `json:"enabled"`
-		Priority  *int    `json:"priority"`
-		ProxyMode *string `json:"proxy_mode"`
+		ID        string   `json:"id"`
+		IDs       []string `json:"ids"`
+		Enabled   *bool    `json:"enabled"`
+		Priority  *int     `json:"priority"`
+		ProxyMode *string  `json:"proxy_mode"`
 	}
 	if json.Unmarshal(body, &input) != nil {
 		return
 	}
+	selected := make(map[string]bool, len(input.IDs)+1)
+	if input.ID != "" {
+		selected[input.ID] = true
+	}
+	for _, id := range input.IDs {
+		if id != "" {
+			selected[id] = true
+		}
+	}
 	for i := range before.Keys {
-		if before.Keys[i].ID != input.ID {
+		if !selected[before.Keys[i].ID] {
 			continue
 		}
 		if input.ProxyMode != nil {

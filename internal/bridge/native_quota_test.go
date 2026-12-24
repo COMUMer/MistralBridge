@@ -120,6 +120,35 @@ func TestNativeQuotaRefreshAndSharedCache(t *testing.T) {
 	}
 }
 
+func TestNativeQuotaIncludesWeeklyBuckets(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	key := apiKey{Channel: "vibe", Source: "chat", Quotas: &keyQuotas{
+		Vibe: keyQuota{
+			Kind: "chat", Available: true, Limit: 200, Used: 50, Remaining: 150, UsedPercent: 25, Currency: "EUR", ResetAt: "2027-01-01T00:00:00Z", UpdatedAt: now,
+			Windows: []keyQuotaWindow{{Name: "week", CountsFor: "user", Limit: 100, Used: 40, Remaining: 60, UsedPercent: 40, ResetAt: "2026-12-28T00:00:00Z"}},
+		},
+		Studio: keyQuota{Kind: "api", Available: true, Limit: 20, Remaining: 10, UsedPercent: 50, Currency: "EUR", UpdatedAt: now},
+	}}
+	result, err := normalizeNativeQuota(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vibe := result.Groups[0]
+	if len(vibe.Buckets) != 2 {
+		t.Fatalf("buckets = %+v", vibe.Buckets)
+	}
+	monthly, weekly := vibe.Buckets[0], vibe.Buckets[1]
+	if monthly.Window != "monthly" || monthly.RemainingFraction != .75 || monthly.ResetTime != "2027-01-01T00:00:00Z" || !strings.Contains(monthly.Description, "月度") {
+		t.Fatalf("monthly bucket = %+v", monthly)
+	}
+	if weekly.Window != "weekly" || weekly.RemainingFraction != .6 || weekly.ResetTime != "2026-12-28T00:00:00Z" || !strings.Contains(weekly.Description, "周度") || !strings.Contains(weekly.Description, "60.00 / 100.00 EUR") {
+		t.Fatalf("weekly bucket = %+v", weekly)
+	}
+	if result.Summary[0].Value != 150 || result.Summary[2].Value != 200 {
+		t.Fatalf("monthly summary changed: %+v", result.Summary[:3])
+	}
+}
+
 func TestNativeQuotaFailureStalenessAndZeroPAYG(t *testing.T) {
 	old := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	key := apiKey{Channel: "vibe", Quotas: &keyQuotas{Vibe: keyQuota{Available: true, Limit: 100, Remaining: 80, Used: 20, UsedPercent: 20, Plan: "PRO", UpdatedAt: old, Error: "HTTP 503"}, Studio: keyQuota{Error: "not provided"}}}

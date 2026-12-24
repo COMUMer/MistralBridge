@@ -94,6 +94,81 @@ func fetchNativeQuota(raw []byte) ([]byte, error) {
 	return okEnvelope(result)
 }
 
+func quotaFraction(limit, remaining float64) float64 {
+	if limit <= 0 {
+		return 0
+	}
+	return min(1, max(0, remaining/limit))
+}
+
+func nativeQuotaWindowLabel(name string) string {
+	switch name {
+	case "week":
+		return "周度"
+	case "day":
+		return "日度"
+	case "5h":
+		return "5 小时"
+	default:
+		return name
+	}
+}
+
+func nativeQuotaWindowCode(name string) string {
+	switch name {
+	case "week":
+		return "weekly"
+	case "day":
+		return "daily"
+	default:
+		return name
+	}
+}
+
+func nativeQuotaBuckets(q keyQuota, note string) []nativeQuotaBucket {
+	buckets := make([]nativeQuotaBucket, 0, 1+len(q.Windows))
+	timestamp := ""
+	if !q.UpdatedAt.IsZero() {
+		timestamp = q.UpdatedAt.UTC().Format(time.RFC3339)
+	}
+	describe := func(label string, limit, used, remaining, percent float64, monthly bool) string {
+		unit := strings.ToUpper(strings.TrimSpace(q.Currency))
+		description := fmt.Sprintf("%s：剩余 %.2f / %.2f %s；已用 %.2f %s（%.1f%%）", label, remaining, limit, unit, used, unit, percent)
+		if q.PayAsYouGo {
+			description += "；按量付费已开启"
+		} else {
+			description += "；按量付费未开启"
+		}
+		if monthly && timestamp != "" {
+			description += "；数据时间 " + timestamp
+		}
+		if q.Error != "" {
+			description += "；本次刷新失败：" + q.Error
+		}
+		if note != "" {
+			description += "；" + note
+		}
+		return description
+	}
+	if q.Available {
+		buckets = append(buckets, nativeQuotaBucket{
+			Window:            "monthly",
+			RemainingFraction: quotaFraction(q.Limit, q.Remaining),
+			ResetTime:         q.ResetAt,
+			Description:       describe("月度", q.Limit, q.Used, q.Remaining, q.UsedPercent, true),
+		})
+	}
+	for _, window := range q.Windows {
+		buckets = append(buckets, nativeQuotaBucket{
+			Window:            nativeQuotaWindowCode(window.Name),
+			RemainingFraction: quotaFraction(window.Limit, window.Remaining),
+			ResetTime:         window.ResetAt,
+			Description:       describe(nativeQuotaWindowLabel(window.Name), window.Limit, window.Used, window.Remaining, window.UsedPercent, false),
+		})
+	}
+	return buckets
+}
+
 func normalizeNativeQuota(key apiKey) (nativeQuotaResponse, error) {
 	migrateKeyQuota(&key)
 	result := nativeQuotaResponse{Groups: []nativeQuotaGroup{}}
@@ -119,7 +194,12 @@ func normalizeNativeQuota(key apiKey) (nativeQuotaResponse, error) {
 			name += " · 当前渠道"
 		}
 		group := nativeQuotaGroup{DisplayName: name}
-		if !q.Available {
+		note := ""
+		if keySource(key) == "chat" && pool.id == "studio" && activeChannel(key) == "studio" {
+			note = "Vibe 来源 Key 仍可能扣 Vibe 额度，以上游计费为准"
+		}
+		group.Buckets = nativeQuotaBuckets(q, note)
+		if len(group.Buckets) == 0 {
 			message := q.Error
 			if message == "" {
 				message = "上游未提供可用的月度预算"
@@ -133,31 +213,15 @@ func normalizeNativeQuota(key apiKey) (nativeQuotaResponse, error) {
 		if result.Subscription == nil && q.Plan != "" {
 			result.Subscription = &nativeQuotaSubscription{Plan: q.Plan}
 		}
-		fraction := 0.0
-		if q.Limit > 0 {
-			fraction = min(1, max(0, 1-q.UsedPercent/100))
-		}
-		unit := strings.ToUpper(strings.TrimSpace(q.Currency))
-		description := fmt.Sprintf("剩余 %.2f / %.2f %s；已用 %.2f %s", q.Remaining, q.Limit, unit, q.Used, unit)
-		if q.PayAsYouGo {
-			description += "；按量付费已开启"
-		} else {
-			description += "；按量付费未开启"
-		}
-		if !q.UpdatedAt.IsZero() {
-			description += "；数据时间 " + q.UpdatedAt.UTC().Format(time.RFC3339)
-		}
-		metricName := pool.name
 		if q.Error != "" {
 			group.DisplayName += " · 历史数据"
-			metricName += "（历史数据）"
-			description += "；本次刷新失败：" + q.Error
 		}
-		if keySource(key) == "chat" && pool.id == "studio" && activeChannel(key) == "studio" {
-			description += "；Vibe 来源 Key 仍可能扣 Vibe 额度，以上游计费为准"
-		}
-		group.Buckets = []nativeQuotaBucket{{Window: "monthly", RemainingFraction: fraction, ResetTime: q.ResetAt, Description: description}}
 		result.Groups = append(result.Groups, group)
+		metricName := pool.name
+		if q.Error != "" {
+			metricName += "（历史数据）"
+		}
+		unit := strings.ToUpper(strings.TrimSpace(q.Currency))
 		for _, metric := range []struct {
 			id, label string
 			value     float64

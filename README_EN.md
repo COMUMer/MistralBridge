@@ -21,7 +21,7 @@ Mistral Bridge is a native dynamic-library plugin for CLIProxyAPI (CPA). It adap
 ## Features
 
 - **Protocol adaptation** converts assistant reasoning fields, Mistral thinking/text content, and streaming deltas, including reasoning in tool-call messages.
-- **Credential management** adds, edits, and tests multiple keys, switches Vibe / Studio request channels, displays both monthly budgets, and configures enabled state and scheduling priority.
+- **Credential management** adds, edits, and tests multiple keys, refreshes monthly and weekly Vibe / Studio quotas in batches, enables or disables credentials in batches, switches Vibe / Studio request channels, and configures scheduling priority.
 - **Model mappings** fetch the upstream catalog and configure client-facing names and reasoning-effort mappings. Changes to mappings and their enabled state update CPA's model list.
 - **Historical statistics** persist daily UTC aggregates by model and credential independently of request details. Configure detail retention by count, age, and size, and inspect history completeness across upgrades and downgrades. [Storage and compatibility](docs/history-statistics.md)
 - **Request logs** filter by model, result, credential, reasoning effort, and time range, with request counts, tokens, cache hit rate, and generation speed.
@@ -65,6 +65,8 @@ plugins:
 | macOS | amd64, arm64 | `mistral-bridge.dylib` |
 | Windows | amd64, arm64 | `mistral-bridge.dll` |
 
+Automated releases from this fork provide Ubuntu amd64 / arm64 packages only. Build macOS and Windows packages locally when needed.
+
 Linux release packages use Ubuntu 22.04 as their build baseline and support glibc 2.35 or newer, including the Debian Bookworm CPA image. For Docker, mount the plugin directory into the container at the location configured by `plugins.dir`.
 
 ### First use
@@ -104,13 +106,13 @@ Open **Request editing** to configure input transformations. For example, `seed`
 
 ## Quotas, logs, and data
 
-CPA native credential quota is available through the standard plugin quota provider: plan, Vibe/Studio pools, balances, reset times and shared five-minute caching. Panel support varies; see [native quota and compatibility](docs/native-cpa.md).
+CPA native credential quota is available through the standard plugin quota provider: plan, Vibe/Studio monthly and weekly pools, balances, reset times and shared five-minute caching. Panel support varies; see [native quota and compatibility](docs/native-cpa.md).
 
 | Item | Behavior |
 | --- | --- |
 | Debug details | Off by default. When enabled, full upstream requests and responses are stored and may contain prompts and model output. Authentication headers and the configured key are redacted. Up to 100 records and 256 MiB are retained. A record exceeding the storage limit is skipped. Disabling debug mode does not clear existing records. |
 | Request channel | Choose Vibe, Studio / API, or the key's creation source. Vibe adds `metadata.call_source="vibe_code"`; Studio removes this field while preserving other metadata. Changes apply to new requests without restarting. Creation source and request channel are displayed separately. |
-| Monthly quota | Displays both Vibe and Studio / API budgets, including remaining allowance, usage percentage, reset time, pay-as-you-go status, and refresh status. The current request channel is highlighted. Keys in the same organization share the corresponding budget. |
+| Monthly and weekly quota | Displays Vibe and Studio / API monthly quotas plus the weekly (and other periodic) quotas returned by Mistral `windows`, including remaining allowance, usage percentage, reset time, pay-as-you-go status, and refresh status. The current request channel is highlighted. Keys in the same organization share the corresponding budget. |
 | Unavailable quota | Displays the upstream status or error. A previous result retains its timestamp. Custom API URLs display quota lookup as unavailable. |
 | Request details | Time, request model, upstream model, reasoning effort, result, masked credential, first-token time, total duration, and token usage. |
 | Statistics | The default history page shows all history, with local-time hourly totals for a single day, with yesterday and custom ranges; the log page shows matching retained details. Missing fields display `—`; unavailable or uncertain history is explicitly marked. |
@@ -151,13 +153,11 @@ Use Go 1.26.11 and a C compiler for the target platform. On Linux amd64, run the
 ```sh
 CGO_ENABLED=1 GOAMD64=v1 CGO_CFLAGS="-O2 -g -march=x86-64" \
   go build -trimpath -buildvcs=false -buildmode=c-shared \
-  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.2.1" \
+  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.1" \
   -o build/mistral-bridge.so ./cmd/mistral-bridge
 ```
 
-Other platforms build on native runners. CPU baselines are amd64 v1 and ARMv8.0. The workflow contains the test and packaging commands. [Build workflow](.github/workflows/build.yml)
-
-Windows ARM64 uses the `windows-11-arm` runner with Clang and native Python from MSYS2 CLANGARM64, then loads the DLL to verify the C ABI. Go does not support race detection on Windows ARM64, so that platform runs regular Go tests while the other platforms retain race detection.
+This fork’s release workflow builds only Ubuntu amd64 / arm64 packages. Other platforms can be built natively with the same commands. CPU baselines are amd64 v1 and ARMv8.0. The workflow contains the test and packaging commands. [Build workflow](.github/workflows/build.yml)
 
 ```sh
 go test -race -count=1 ./...
@@ -168,13 +168,13 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
 ## Automated builds and releases
 
-A push to `main` runs checks, tests, builds for six platforms, and dynamic-library loading checks. The resulting `mistral-bridge-dev-<commit>` Actions artifact is retained for 14 days.
+A push to `main` runs checks, tests, Ubuntu amd64 / arm64 builds, and dynamic-library loading checks. The resulting `mistral-bridge-dev-<commit>` Actions artifact is retained for 14 days.
 
-Pushing a numeric version tag such as `v0.2.1` runs the same pipeline and creates a **Release draft** with generated notes after all checks pass. The tag sets the embedded plugin version. The draft includes six platform ZIPs and SHA-256 `checksums.txt`. Asset names follow `mistral-bridge_<version>_<goos>_<goarch>.zip`, with the corresponding dynamic library at the ZIP root.
+Pushing a numeric version tag such as `v0.5.1` runs the same pipeline and creates a **Release draft** with generated notes after all checks pass. The tag sets the embedded plugin version. The draft includes two Ubuntu ZIPs and SHA-256 `checksums.txt`. Asset names follow `mistral-bridge_<version>_<goos>_<goarch>.zip`, with the corresponding dynamic library at the ZIP root.
 
 ```sh
-git tag v0.2.1
-git push origin v0.2.1
+git tag v0.5.1
+git push origin v0.5.1
 ```
 
 Replace the example version with the version you intend to release. Reruns update existing drafts and attachments, while published releases are protected. Review and publish the draft when ready. The store discovers versions through GitHub's latest-release API. The workflow uses the repository's automatic `GITHUB_TOKEN`. [Plugin store requirements](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store#release-requirements)

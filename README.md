@@ -21,7 +21,7 @@ Mistral Bridge 是 CLIProxyAPI（CPA）的原生动态库插件。它对齐 Mist
 ## 功能
 
 - **协议适配**。转换 assistant 思考字段、Mistral thinking/text 内容及流式增量响应，支持工具调用消息中的思考内容。
-- **凭证管理**。添加、编辑和测试多个 Key，切换 Vibe / Studio 使用渠道，同时查看两个额度池，设置启用状态与调度优先级。
+- **凭证管理**。添加、编辑和测试多个 Key，批量刷新 Vibe / Studio 双池的月度与周度额度，批量启用或停用凭证，切换 Vibe / Studio 使用渠道，同时设置调度优先级。
 - **模型映射**。拉取上游目录，自定义客户端模型名和思考强度映射。启用、禁用或修改映射后同步到 CPA 模型列表。
 - **历史统计**。独立保存按 UTC 日期、模型和凭证汇总的累计用量，清理明细不影响历史。支持日志条数、天数及容量设置，并可通过请求数悬停查看升级或降级期间的历史完整性。[统计与升降级说明](docs/history-statistics.md)
 - **请求日志**。按模型、结果、凭证、思考强度和时间范围筛选，汇总请求数、Token、缓存命中率及生成速率。
@@ -64,6 +64,8 @@ plugins:
 | Linux | amd64、arm64 | `mistral-bridge.so` |
 | macOS | amd64、arm64 | `mistral-bridge.dylib` |
 | Windows | amd64、arm64 | `mistral-bridge.dll` |
+
+当前 fork 的自动发布只提供 Ubuntu amd64 / arm64 包；macOS 与 Windows 版本需自行构建。
 
 Linux 发布包以 Ubuntu 22.04 为构建基线，适用于 glibc 2.35 及以上环境，包括 Debian Bookworm 的 CPA 镜像。Docker 部署时，插件目录需要挂载到容器内，并与 `plugins.dir` 一致。
 
@@ -108,8 +110,8 @@ Linux 发布包以 Ubuntu 22.04 为构建基线，适用于 glibc 2.35 及以上
 | --- | --- |
 | 调试明细 | 默认关闭。启用后保存完整上游请求和响应，可能包含提示词与模型输出；认证头及已配置 Key 会脱敏。仅保留最近 100 条且总量最多 256 MiB，超过单条上限的明细不会保存。关闭模式不会自动删除已有明细。 |
 | 使用渠道 | 可选择 Vibe、Studio / API 或按 Key 创建来源。Vibe 注入 `metadata.call_source="vibe_code"`，Studio 移除该字段并保留其他 metadata。切换后新请求生效，无需重启。创建来源与使用渠道分别显示。 |
-| CPA 原生额度 | 在支持插件额度的 CPA 管理页直接查看套餐、Vibe／Studio 双池额度并刷新，与插件页面共用缓存。[接入与面板兼容性](docs/native-cpa.md) |
-| 月度额度 | 同时展示 Vibe 与 Studio / API 的剩余量、用量比例、重置时间、按量付费与刷新状态，并突出当前请求渠道。同一组织的多个 Key 共享对应额度池。 |
+| CPA 原生额度 | 在支持插件额度的 CPA 管理页直接查看套餐、Vibe／Studio 双池的月度与周度额度并刷新，与插件页面共用缓存。[接入与面板兼容性](docs/native-cpa.md) |
+| 月度与周度额度 | 同时展示 Vibe 与 Studio / API 的月度额度和 Mistral `windows` 返回的周度（及其他周期）额度，包括剩余量、用量比例、重置时间、按量付费与刷新状态，并突出当前请求渠道。同一组织的多个 Key 共享对应额度池。 |
 | 额度不可用 | 显示接口返回的状态或错误；存在历史结果时保留结果与时间。自定义 API 地址显示额度查询不可用。 |
 | 请求明细 | 时间、请求模型、上游模型、思考强度、结果、掩码凭证、首字时间、总耗时与 Token 用量。 |
 | 统计范围 | 历史统计首页默认展示全部历史总量，并支持昨天及自定义时间范围；日志页展示匹配的保留明细。历史缺失字段显示 `—`，无法恢复或确认完整性的历史会明确提示。 |
@@ -148,13 +150,11 @@ Go 测试与对应实现放在同一目录。`build/`、`dist/` 和 `archives/` 
 ```sh
 CGO_ENABLED=1 GOAMD64=v1 CGO_CFLAGS="-O2 -g -march=x86-64" \
   go build -trimpath -buildvcs=false -buildmode=c-shared \
-  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.2.1" \
+  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.1" \
   -o build/mistral-bridge.so ./cmd/mistral-bridge
 ```
 
-其他平台采用原生 runner 构建，CPU 基线为 amd64 v1 或 ARMv8.0。测试与打包命令在发布工作流中维护。[构建工作流](.github/workflows/build.yml)
-
-Windows ARM64 使用 `windows-11-arm` runner 和 MSYS2 CLANGARM64 的 Clang、原生 Python，构建 DLL 后执行 C ABI 加载验证。Go 不支持 Windows ARM64 的 race 检测，因此该平台运行普通 Go 测试，其余平台保留 race 检测。
+当前 fork 的发布工作流只构建 Ubuntu 的 amd64 / arm64 包，其他平台可按相同方式在原生环境自行构建；CPU 基线为 amd64 v1 或 ARMv8.0。测试与打包命令在发布工作流中维护。[构建工作流](.github/workflows/build.yml)
 
 ```sh
 go test -race -count=1 ./...
@@ -165,13 +165,13 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
 ## 自动构建与发布
 
-推送到 `main` 会执行测试、检查、六个平台的构建及动态库加载验证，并生成保留 14 天的 `mistral-bridge-dev-<commit>` Actions 产物。
+推送到 `main` 会执行测试、检查、Ubuntu amd64 / arm64 构建及动态库加载验证，并生成保留 14 天的 `mistral-bridge-dev-<commit>` Actions 产物。
 
-推送 `v0.2.1` 这样的数字版本 tag，会执行相同流程，并在全部通过后创建带发布说明的 **Release 草稿**。插件元数据使用 tag 中的版本号。草稿包含六个平台的 ZIP 和 SHA-256 `checksums.txt`，ZIP 名称采用 `mistral-bridge_<version>_<goos>_<goarch>.zip`，内部根目录放置对应动态库。
+推送 `v0.5.1` 这样的数字版本 tag，会执行相同流程，并在全部通过后创建带发布说明的 **Release 草稿**。插件元数据使用 tag 中的版本号。草稿包含 Ubuntu amd64 / arm64 两个 ZIP 和 SHA-256 `checksums.txt`，ZIP 名称采用 `mistral-bridge_<version>_<goos>_<goarch>.zip`，内部根目录放置对应动态库。
 
 ```sh
-git tag v0.2.1
-git push origin v0.2.1
+git tag v0.5.1
+git push origin v0.5.1
 ```
 
 请将示例版本替换为本次发布版本。重跑会更新已有草稿及附件；已公开的版本受到保护。审核草稿后手动发布，商店通过 GitHub 最新发布接口发现版本。工作流使用仓库自动提供的 `GITHUB_TOKEN`。[插件商店规范](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store#release-requirements)

@@ -46,6 +46,7 @@
   const defaultImagePruning = { enabled: false, limit: 20, strategy: "batch", batch_size: 10 };
   const refreshingKeys = new Set();
   const switchingKeys = new Set();
+  let refreshingAll = false;
       function readSessionKey() {
         if (sessionKeySuppressed) return "";
         try { return sessionStorage.getItem(sessionKeyName) || ""; }
@@ -99,6 +100,14 @@
   const number = value => Number(value || 0).toLocaleString(BridgeI18n.locale);
   const duration = value => value == null ? "—" : `${(Number(value) / 1000).toFixed(2)} s`;
   const dateText = value => value ? new Date(value).toLocaleString(BridgeI18n.locale, { hourCycle: "h23" }) : "—";
+  const quotaDateText = value => {
+    if (!value) return "—";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "—";
+    const options = { month: "2-digit", day: "2-digit" };
+    if (Math.abs(date.getTime() - Date.now()) < 24 * 60 * 60 * 1000) Object.assign(options, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    return date.toLocaleString(BridgeI18n.locale, options);
+  };
   function setError(element, message) {
     setText(element, () => systemMessage(message));
   }
@@ -148,7 +157,10 @@
     showView("usage");
   }
   async function loadState() {
-    snapshot = await api("/state");
+    applyState(await api("/state"));
+  }
+  function applyState(data) {
+    snapshot = data;
     snapshot.keys ||= []; snapshot.models ||= []; snapshot.catalog ||= [];
     snapshot.debug_mode = Boolean(snapshot.debug_mode);
     snapshot.proxy_url ||= "";
@@ -580,6 +592,24 @@
     await copyTextToClipboard(text);
     notify("调试内容已复制");
   }
+  function quotaWindowLabel(name) {
+    if (name === "week") return t("周度");
+    if (name === "5h") return t("5 小时");
+    if (name === "day") return t("日度");
+    return name;
+  }
+  function renderQuotaWindow(window, currency) {
+    if (!window) return "";
+    const used = Number(window.used || 0);
+    const limit = Number(window.limit || 0);
+    const remaining = Number(window.remaining || 0);
+    const usedPercent = Number(window.used_percent || 0);
+    const usage = t("已用 {0} / {1} {2} · {3}%", used.toFixed(2), limit.toFixed(2), currency, usedPercent.toFixed(1));
+    return `<div class="quota-window" title="${escapeHTML(usage)}">
+      <div class="quota-window-head"><span>${escapeHTML(quotaWindowLabel(window.name))}</span><span class="quota-window-value">${escapeHTML(`${remaining.toFixed(2)} ${currency}`)}</span></div>
+      <div class="sub">${escapeHTML(t("{0} · 重置 {1}", `${usedPercent.toFixed(1)}%`, quotaDateText(window.reset_at)))}</div>
+    </div>`;
+  }
   function activeKeyChannel(key) {
     if (key.channel === "vibe" || key.channel === "studio") return key.channel;
     const source = key.source || key.quota?.kind;
@@ -588,6 +618,7 @@
   function renderKeyQuota(key, channel) {
     const kind = channel === "vibe" ? "chat" : "api";
     const channelName = channel === "vibe" ? "Vibe" : "Studio / API";
+    const quotaName = channel === "vibe" ? "Vibe" : "Studio";
     const quota = key.quotas?.[channel] || (key.quota?.kind === kind ? key.quota : null);
     const available = quota?.available;
     const active = activeKeyChannel(key) === channel;
@@ -596,19 +627,23 @@
     const percent = available ? Math.max(0, Math.min(100, 100 - quota.used_percent)) : 0;
     const error = systemMessage(quota?.error);
     const usage = available
-      ? t("已用 {0} / {1} {2} · {3}%", quota.used.toFixed(2), quota.limit.toFixed(2), currency, quota.used_percent.toFixed(1))
+      ? t("{0} · 重置 {1}", `${Number(quota.used_percent || 0).toFixed(1)}%`, quotaDateText(quota?.reset_at))
       : error || t("尚未获取额度");
+    const details = [t("点击切换至 {0} 渠道", channelName)];
+    if (quota?.plan) details.push(t("{0} · 重置 {1}", quota.plan, dateText(quota.reset_at)));
+    if (available) details.push(t("已用 {0} / {1} {2} · {3}%", quota.used.toFixed(2), quota.limit.toFixed(2), currency, quota.used_percent.toFixed(1)));
+    if (available) details.push(t(quota.pay_as_you_go ? "已开启超额按量付费" : "按套餐额度使用"));
+    if (quota?.updated_at) details.push(t("更新于 {0}", dateText(quota.updated_at)));
+    const windows = (quota?.windows || []).map(window => renderQuotaWindow(window, currency)).join("");
     return `<div class="quota-pool ${active ? "active" : ""}" role="button" tabindex="0"
         aria-label="${escapeHTML(t("{0}：切换至 {1} 渠道", key.label, channelName))}" aria-pressed="${active}" aria-disabled="${switchingKeys.has(key.id)}"
-        data-channel-key="${escapeHTML(key.id)}" data-channel="${channel}" title="${escapeHTML(t("点击切换至 {0} 渠道", channelName))}">
-      <div class="quota-title"><span>${t("{0} 月度额度", channelName)}</span><span class="${active ? "badge success" : "muted"}">${t(active ? "当前渠道" : "剩余")}</span></div>
+        data-channel-key="${escapeHTML(key.id)}" data-channel="${channel}" title="${escapeHTML(details.join("\n"))}">
+      <div class="quota-title"><span>${t("{0} 月度", quotaName)}</span></div>
       <div class="quota-value">${escapeHTML(remaining)}</div>
       <div class="quota-track"><div class="quota-fill ${quota?.used_percent >= 90 ? "low" : ""}" style="width:${percent}%"></div></div>
       <div class="sub">${escapeHTML(usage)}</div>
       ${available && error ? `<div class="sub error-text">${escapeHTML(t("{0}，显示上次结果", error))}</div>` : ""}
-      <div class="sub">${escapeHTML(t("{0} · 重置 {1}", quota?.plan || t("套餐待查询"), dateText(quota?.reset_at)))}</div>
-      ${available ? `<div class="sub">${t(quota.pay_as_you_go ? "已开启超额按量付费" : "按套餐额度使用")}</div>` : ""}
-      <div class="sub">${quota?.updated_at ? escapeHTML(t("更新于 {0}", dateText(quota.updated_at))) : t("额度来自 Mistral")}</div></div>`;
+      ${windows ? `<div class="quota-windows">${windows}</div>` : ""}</div>`;
   }
   async function switchKeyChannel(id, channel) {
     if (switchingKeys.has(id) || snapshot.keys.find(key => key.id === id)?.channel === channel) return;
@@ -633,37 +668,56 @@
   }
   function renderKeys() {
     const query = $("keySearch").value.trim().toLowerCase();
-    const keys = [...snapshot.keys].sort((a, b) => (b.priority || 0) - (a.priority || 0)).filter(key => `${key.label} ${key.masked} ${key.base_url}`.toLowerCase().includes(query));
+    const created = value => { const time = new Date(value || 0).getTime(); return Number.isFinite(time) ? time : 0; };
+    const keys = [...snapshot.keys]
+      .sort((a, b) => created(b.created_at) - created(a.created_at) || (b.priority || 0) - (a.priority || 0))
+      .filter(key => `${key.label} ${key.masked} ${key.base_url}`.toLowerCase().includes(query));
     $("keyCount").textContent = t("{0} 个凭证", keys.length);
+    $("refreshQuotas").disabled = refreshingAll;
+    setText($("refreshQuotas"), refreshingAll ? "刷新中…" : "↻ 刷新额度");
     $("keyList").innerHTML = keys.length ? keys.map(key => {
       const source = key.source || key.quota?.kind;
       const sourceName = source === "chat" ? "Vibe Key" : source === "api" ? "Studio Key" : source ? t("其他来源（{0}）", source) : t("待查询");
       const active = activeKeyChannel(key);
       const channelName = active === "vibe" ? "Vibe" : active === "studio" ? "Studio / API" : t("待识别，可手动选择");
-      return `<article class="key-card"><div class="key-main"><div><div class="key-name">${escapeHTML(key.label)}<span class="badge ${key.enabled ? "success" : ""}">${key.enabled ? t("已启用") : t("已停用")}</span></div><div class="sub mono">${escapeHTML(key.masked)}</div><div class="sub mono">${escapeHTML(key.base_url || "https://api.mistral.ai/v1")}</div><div class="key-meta"><span class="badge">${t("优先级 {0}", Number(key.priority || 0))}</span><span class="badge" title="${escapeHTML(t(key.proxy_address || ""))}">${escapeHTML(proxyLabel(key))}</span></div></div>
-      ${renderKeyQuota(key, "vibe")}${renderKeyQuota(key, "studio")}</div>
-      <div class="key-channel"><div><div class="sub">${t("创建来源：{0}", escapeHTML(sourceName))}</div><div>${t("当前请求渠道：")}<strong>${escapeHTML(channelName)}</strong>${key.enabled ? "" : t("（凭证已停用）")}</div>${active === "studio" && source === "chat" ? `<div class="sub channel-note">${t("Studio 渠道使用上游默认计费；Vibe 来源 Key 仍可能扣 Vibe 池。")}</div>` : ""}</div><div class="segments" role="group" aria-label="${escapeHTML(t("{0} 的使用渠道", key.label))}">${[["auto", t("按来源")], ["vibe", "Vibe"], ["studio", "Studio / API"]].map(([channel, label]) => `<button type="button" data-channel-key="${escapeHTML(key.id)}" data-channel="${channel}" aria-pressed="${(key.channel || "auto") === channel}" ${switchingKeys.has(key.id) ? "disabled" : ""}>${label}</button>`).join("")}</div></div>
-      <div class="key-bottom"><span class="sub">${t("切换渠道后，新请求按所选渠道发送。")}</span><div class="actions"><button class="switch" role="switch" aria-checked="${key.enabled}" data-toggle-key="${escapeHTML(key.id)}" type="button"><span class="switch-track"></span>${key.enabled ? t("已启用") : t("已停用")}</button><button class="btn small" data-quota-key="${escapeHTML(key.id)}" type="button" ${refreshingKeys.has(key.id) ? "disabled" : ""}>${refreshingKeys.has(key.id) ? t("刷新中…") : t("↻ 额度")}</button><button class="btn small" data-test-key="${escapeHTML(key.id)}" type="button">${t("测试")}</button><button class="btn small" data-edit-key="${escapeHTML(key.id)}" type="button">${t("编辑")}</button><button class="btn small btn-danger" data-delete-key="${escapeHTML(key.id)}" type="button">${t("删除")}</button></div></div></article>`;
+      const refreshing = refreshingAll || refreshingKeys.has(key.id);
+      const url = key.base_url || "https://api.mistral.ai/v1";
+      return `<article class="key-card">
+        <div class="key-head"><div class="key-name">${escapeHTML(key.label)}<span class="badge ${key.enabled ? "success" : ""}">${key.enabled ? t("已启用") : t("已停用")}</span></div><button class="switch" role="switch" aria-checked="${key.enabled}" aria-label="${escapeHTML(key.enabled ? t("已启用") : t("已停用"))}" data-toggle-key="${escapeHTML(key.id)}" type="button"><span class="switch-track"></span></button></div>
+        <div class="key-ident"><span class="sub mono">${escapeHTML(key.masked)}</span><span class="sub mono key-url" title="${escapeHTML(url)}">${escapeHTML(url)}</span></div>
+        <div class="key-meta"><span class="badge">${t("优先级 {0}", Number(key.priority || 0))}</span><span class="badge" title="${escapeHTML(t(key.proxy_address || ""))}">${escapeHTML(proxyLabel(key))}</span></div>
+        <div class="key-quotas">${renderKeyQuota(key, "vibe")}${renderKeyQuota(key, "studio")}</div>
+        <div class="key-channel"><div class="sub channel-summary"><span>${t("创建来源：{0}", escapeHTML(sourceName))}</span><span>${t("当前请求渠道：")}<strong>${escapeHTML(channelName)}</strong>${key.enabled ? "" : t("（凭证已停用）")}</span></div>${active === "studio" && source === "chat" ? `<div class="sub channel-note">${t("Studio 渠道使用上游默认计费；Vibe 来源 Key 仍可能扣 Vibe 池。")}</div>` : ""}<div class="segments" role="group" aria-label="${escapeHTML(t("{0} 的使用渠道", key.label))}" title="${escapeHTML(t("切换渠道后，新请求按所选渠道发送。"))}">${[["auto", t("按来源")], ["vibe", "Vibe"], ["studio", "Studio / API"]].map(([channel, label]) => `<button type="button" data-channel-key="${escapeHTML(key.id)}" data-channel="${channel}" aria-pressed="${(key.channel || "auto") === channel}" title="${label}" ${switchingKeys.has(key.id) ? "disabled" : ""}>${label}</button>`).join("")}</div></div>
+        <div class="key-actions"><button class="btn small" data-quota-key="${escapeHTML(key.id)}" type="button" ${refreshing ? "disabled" : ""}>${refreshing ? t("刷新中…") : t("↻ 额度")}</button><button class="btn small" data-test-key="${escapeHTML(key.id)}" type="button">${t("测试")}</button><button class="btn small" data-edit-key="${escapeHTML(key.id)}" type="button">${t("编辑")}</button><button class="btn small btn-danger" data-delete-key="${escapeHTML(key.id)}" type="button">${t("删除")}</button></div>
+      </article>`;
     }).join("") : `<div class="panel empty"><strong>${t("暂无匹配凭证")}</strong>${t("添加 Mistral API Key 后即可配置模型。")}</div>`;
   }
+  function mergeQuotaKey(updated) {
+    const index = snapshot.keys.findIndex(key => key.id === updated.id);
+    if (index < 0) return;
+    // A slow quota response must not undo a channel switch or credential edit.
+    const current = snapshot.keys[index];
+    snapshot.keys[index] = { ...current, source: updated.source, quotas: updated.quotas, quota: updated.quota };
+  }
   async function refreshKeyQuota(id, force) {
-    if (!id || refreshingKeys.has(id)) return;
+    if (!id || refreshingAll || refreshingKeys.has(id)) return;
     refreshingKeys.add(id); renderKeys();
     try {
-      const updated = await api("/keys/quota", jsonOptions("POST", { id, force }));
-      const index = snapshot.keys.findIndex(key => key.id === id);
-      if (index >= 0) {
-        // A slow quota response must not undo a channel switch or credential edit.
-        const current = snapshot.keys[index];
-        snapshot.keys[index] = { ...current, source: updated.source, quotas: updated.quotas };
-      }
+      mergeQuotaKey(await api("/keys/quota", jsonOptions("POST", { id, force })));
     } catch (error) { notify(error.message, true); }
     finally { refreshingKeys.delete(id); renderKeys(); }
   }
   async function refreshQuotas(force) {
-    const pending = snapshot.keys.filter(key => force || !key.quotas || Date.now() - new Date(key.quotas.updated_at).getTime() >= 300000).map(key => key.id);
-    const worker = async () => { while (pending.length) await refreshKeyQuota(pending.shift(), force); };
-    await Promise.all([worker(), worker()]);
+    if (refreshingAll || !snapshot.keys.length) return;
+    const stale = snapshot.keys.some(key => force || !key.quotas || Date.now() - new Date(key.quotas.updated_at).getTime() >= 300000);
+    if (!stale) return;
+    refreshingAll = true; renderKeys();
+    try {
+      const response = await api("/keys/quota/refresh", jsonOptions("POST", { force }));
+      for (const updated of response.keys || []) mergeQuotaKey(updated);
+      if (Array.isArray(response.errors) && response.errors.length) notify("部分凭证的额度刷新失败", true);
+    } catch (error) { notify(error.message, true); }
+    finally { refreshingAll = false; renderKeys(); }
   }
   function openPoolProxy(proxy = null) {
     $("poolProxyForm").reset(); $("poolProxyId").value = proxy?.id || "";
@@ -911,6 +965,15 @@
   $("modelSearch").addEventListener("input", renderModels);
   $("modelStatus").addEventListener("change", renderModels);
   $("refreshQuotas").addEventListener("click", event => busy(event.currentTarget, () => refreshQuotas(true)));
+  async function toggleAllKeys(enabled) {
+    const ids = snapshot.keys.map(key => key.id);
+    if (!ids.length) return;
+    if (!enabled && !confirm(t("停用全部 {0} 个凭证？", ids.length))) return;
+    applyState(await api("/keys/toggle", jsonOptions("PATCH", { ids, enabled })));
+    notify(enabled ? "已启用全部凭证" : "已停用全部凭证");
+  }
+  $("enableAllKeys").addEventListener("click", event => busy(event.currentTarget, () => toggleAllKeys(true)));
+  $("disableAllKeys").addEventListener("click", event => busy(event.currentTarget, () => toggleAllKeys(false)));
   $("refreshLogs").addEventListener("click", event => busy(event.currentTarget, loadLogs));
   $("retryPublish").addEventListener("click", publishModels);
   $("syncModels").addEventListener("click", event => busy(event.currentTarget, async () => {
@@ -1026,9 +1089,9 @@
     if (data.testKey) busy(button, async () => { const result = await api("/keys/test", jsonOptions("POST", { id: data.testKey })); notify(() => t("连接成功，可用 {0} 个模型", result.model_count)); });
     if (data.toggleKey) busy(button, async () => {
       const key = snapshot.keys.find(key => key.id === data.toggleKey);
-      await api("/keys/toggle", jsonOptions("PATCH", { id: key.id, enabled: !key.enabled })); await loadState();
+      applyState(await api("/keys/toggle", jsonOptions("PATCH", { id: key.id, enabled: !key.enabled })));
     });
-    if (data.deleteKey && confirm(t("删除此凭证？绑定它的模型将改为自动选择凭证。"))) busy(button, async () => { await api("/keys/delete", jsonOptions("DELETE", { id: data.deleteKey })); await loadState(); notify("凭证已删除"); });
+    if (data.deleteKey && confirm(t("删除此凭证？绑定它的模型将改为自动选择凭证。"))) busy(button, async () => { applyState(await api("/keys/delete", jsonOptions("DELETE", { id: data.deleteKey }))); notify("凭证已删除"); });
     if (data.editModel) openMapping(snapshot.models.find(model => model.id === data.editModel));
     if (data.toggleModel) busy(button, () => {
       const model = snapshot.models.find(item => item.id === data.toggleModel);
