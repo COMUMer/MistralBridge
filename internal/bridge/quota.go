@@ -476,7 +476,7 @@ func refreshKeyQuotas(id string, force bool, callbackID string, nativeProxy ...s
 						s.Keys[i].AutoDisabled = true
 						disabled = true
 					}
-				} else if s.Keys[i].AutoDisabled && (keyQuotaUsable(s.Keys[i].Quotas.Vibe, now) || keyQuotaUsable(s.Keys[i].Quotas.Studio, now)) {
+				} else if s.Keys[i].AutoDisabled && (freshQuotaUsable(s.Keys[i].Quotas.Vibe, now) || freshQuotaUsable(s.Keys[i].Quotas.Studio, now)) {
 					s.Keys[i].Enabled = true
 					s.Keys[i].AutoDisabled = false
 					disabled = true

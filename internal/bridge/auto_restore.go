@@ -8,16 +8,20 @@ import (
 	"time"
 )
 
-const autoRestoreInterval = 30 * time.Second
+const (
+	autoRestoreInterval      = 30 * time.Second
+	autoRestoreCheckInterval = 5 * time.Minute
+)
 
 var (
 	autoRestoreMu     sync.Mutex
 	autoRestoreCancel chan struct{}
 )
 
-// startAutoRestoreLoop periodically re-enables credentials that were disabled
-// automatically after both quota pools ran out. It only uses the cached reset
-// timestamps; a manual quota refresh can detect earlier recoveries.
+// startAutoRestoreLoop watches cached reset timestamps for credentials that
+// were disabled automatically. Reaching a reset time only triggers a fresh
+// quota check; refreshKeyQuotas decides to re-enable the credential only after
+// that check succeeds and confirms that at least one pool is usable.
 func startAutoRestoreLoop() {
 	autoRestoreMu.Lock()
 	if autoRestoreCancel != nil {
@@ -30,15 +34,14 @@ func startAutoRestoreLoop() {
 	go func() {
 		ticker := time.NewTicker(autoRestoreInterval)
 		defer ticker.Stop()
+		attempts := make(map[string]time.Time)
 		for {
 			select {
 			case now := <-ticker.C:
 				if !autoRestoreDataReady() {
 					continue
 				}
-				if err := restoreAutoDisabledKeys(now); err != nil {
-					log.Printf("%s: restore auto-disabled credentials: %v", pluginID, err)
-				}
+				checkDueAutoDisabledKeys(now, attempts)
 			case <-cancel:
 				return
 			}
@@ -65,51 +68,57 @@ func autoRestoreDataReady() bool {
 	return ready
 }
 
-func restoreAutoDisabledKeys(now time.Time) error {
+func freshQuotaUsable(quota keyQuota, now time.Time) bool {
+	return quota.Error == "" && keyQuotaUsable(quota, now)
+}
+
+func quotaPeriodResetDue(hasLimit bool, remaining, usedPercent float64, resetAt string, now time.Time) bool {
+	if !quotaPeriodExhausted(hasLimit, remaining, usedPercent) {
+		return false
+	}
+	reset, err := time.Parse(time.RFC3339, resetAt)
+	return err == nil && !reset.After(now)
+}
+
+func quotaResetDue(quota keyQuota, now time.Time) bool {
+	if !quota.Available {
+		return false
+	}
+	if quotaPeriodResetDue(keyQuotaHasLimit(quota), quota.Remaining, quota.UsedPercent, quota.ResetAt, now) {
+		return true
+	}
+	for _, window := range quota.Windows {
+		if quotaPeriodResetDue(window.HasLimit, window.Remaining, window.UsedPercent, window.ResetAt, now) {
+			return true
+		}
+	}
+	return false
+}
+
+func autoDisabledResetDue(quotas *keyQuotas, now time.Time) bool {
+	if quotas == nil {
+		return false
+	}
+	return quotaResetDue(quotas.Vibe, now) || quotaResetDue(quotas.Studio, now)
+}
+
+// checkDueAutoDisabledKeys performs a real quota query for auto-disabled
+// credentials once a cached reset time has passed. A successful query with at
+// least one usable pool re-enables the credential inside refreshKeyQuotas; a
+// failed query leaves it disabled. Repeated background checks for the same
+// credential are limited to once per autoRestoreCheckInterval.
+func checkDueAutoDisabledKeys(now time.Time, attempts map[string]time.Time) {
 	snapshot := currentState()
-	eligible := false
 	for _, key := range snapshot.Keys {
-		if !key.AutoDisabled || key.Quotas == nil {
+		if !key.AutoDisabled || !autoDisabledResetDue(key.Quotas, now) {
 			continue
 		}
-		if keyQuotaUsable(key.Quotas.Vibe, now) || keyQuotaUsable(key.Quotas.Studio, now) {
-			eligible = true
-			break
+		if last, ok := attempts[key.ID]; ok && now.Sub(last) < autoRestoreCheckInterval {
+			continue
+		}
+		attempts[key.ID] = now
+		if _, err := refreshKeyQuotas(key.ID, true, ""); err != nil {
+			log.Printf("%s: confirm quota for auto-disabled credential %s: %v", pluginID, key.ID, err)
 		}
 	}
-	if !eligible {
-		return nil
-	}
-	before := currentState()
-	changed := false
-	if err := mutateState(func(s *pluginState) error {
-		for i := range s.Keys {
-			key := &s.Keys[i]
-			if !key.AutoDisabled {
-				continue
-			}
-			if key.Enabled {
-				key.AutoDisabled = false
-				changed = true
-				continue
-			}
-			if key.Quotas != nil && (keyQuotaUsable(key.Quotas.Vibe, now) || keyQuotaUsable(key.Quotas.Studio, now)) {
-				key.Enabled = true
-				key.AutoDisabled = false
-				changed = true
-			}
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	if changed && nativeAuthEnabled.Load() {
-		nativeEditMu.Lock()
-		syncErr := syncNativeAuthsAfterMutation(&before)
-		nativeEditMu.Unlock()
-		if syncErr != nil {
-			return syncErr
-		}
-	}
-	return nil
 }
