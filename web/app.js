@@ -629,15 +629,25 @@
     const poolName = check.channel === "vibe" ? "Vibe" : "Studio / API";
     const currency = check.currency || "";
     const periods = Array.isArray(check.periods) ? check.periods : [];
+    const periodReset = period => period.reset_at ? quotaDateText(period.reset_at) : "";
     if (check.over_limit) {
-      const exhausted = periods.filter(period => period.exhausted).map(period => t("{0} 已用 {1}%", quotaPeriodName(period.name), Number(period.used_percent || 0).toFixed(1)));
+      const exhausted = periods.filter(period => period.exhausted).map(period => {
+        const label = quotaPeriodName(period.name), percent = Number(period.used_percent || 0).toFixed(1), reset = periodReset(period);
+        return reset ? t("{0}已用 {1}% · 重置 {2}", label, percent, reset) : t("{0} 已用 {1}%", label, percent);
+      });
       let message = t("{0} 额度已超限：{1}", poolName, exhausted.join(BridgeI18n.locale === "en" ? ", " : "、"));
       if (check.pay_as_you_go) message += t("；已开启按量付费，超限后可能继续计费");
       return message;
     }
-    const remaining = periods.map(period => period.has_limit
-      ? t("{0}剩余 {1} {2}", quotaPeriodName(period.name), Number(period.remaining || 0).toFixed(2), currency)
-      : t("{0}已用 {1}%", quotaPeriodName(period.name), Number(period.used_percent || 0).toFixed(1))).join(" · ");
+    const remaining = periods.map(period => {
+      const label = quotaPeriodName(period.name), reset = periodReset(period);
+      if (period.has_limit) {
+        const amount = Number(period.remaining || 0).toFixed(2);
+        return reset ? t("{0}剩余 {1} {2} · 重置 {3}", label, amount, currency, reset) : t("{0}剩余 {1} {2}", label, amount, currency);
+      }
+      const percent = Number(period.used_percent || 0).toFixed(1);
+      return reset ? t("{0}已用 {1}% · 重置 {2}", label, percent, reset) : t("{0}已用 {1}%", label, percent);
+    }).join(" · ");
     return t("{0} 额度可用：{1}", poolName, remaining);
   }
   function preferredKeyChannel(key) {

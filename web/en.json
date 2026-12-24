@@ -417,6 +417,8 @@
     "检测额度是否超限": "Check whether this quota is exhausted",
     "额度检测失败": "Quota check failed",
     "{0} 已用 {1}%": "{0} used {1}%",
+    "{0}已用 {1}% · 重置 {2}": "{0} used {1}% · resets {2}",
+    "{0}剩余 {1} {2} · 重置 {3}": "{0} remaining {1} {2} · resets {3}",
     "{0} 额度已超限：{1}": "{0} quota exceeded: {1}",
     "；已开启按量付费，超限后可能继续计费": "; pay-as-you-go is enabled, so over-limit usage may still be billed",
     "{0}已用 {1}%": "{0} used {1}%",
