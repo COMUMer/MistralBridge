@@ -158,8 +158,8 @@
     } catch (error) { setError($("authError"), error.message); showAuth(); return; }
     showView("usage");
   }
-  async function loadState() {
-    applyState(await api("/state"));
+  async function loadState(sync = true) {
+    applyState(await api(sync ? "/state" : "/state?sync=0"));
   }
   function applyState(data) {
     snapshot = data;
@@ -861,7 +861,7 @@
       await request(`${apiRoot}/config`, jsonOptions("PATCH", { models_revision: requestedRevision }));
       for (let attempt = 0; attempt < 15; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 400));
-        await loadState();
+        await loadState(false);
         if (snapshot.models_revision === snapshot.published_revision) { notify("模型列表已同步到 CPA"); return; }
         if (snapshot.models_revision !== requestedRevision) {
           requestedRevision = snapshot.models_revision;
@@ -989,7 +989,7 @@
       $("poolProxyError").textContent="";
       try { await api("/proxies",jsonOptions(id ? "PATCH" : "POST",{id,name:$("poolProxyName").value.trim(),url:$("poolProxyUrl").value.trim()})); }
       catch(error) {setError($("poolProxyError"), error.message);return;}
-      $("poolProxyDialog").close();await loadState();notify("代理已保存");
+      $("poolProxyDialog").close();await loadState(false);notify("代理已保存");
     });
   });
   $("keyForm").addEventListener("submit", async event => {
@@ -1008,7 +1008,7 @@
       try { key = await api("/keys", jsonOptions(id ? "PATCH" : "POST", input)); }
       catch (error) { setError($("keyError"), error.message); return; }
       form.reset(); $("keyDialog").close(); notify(id ? "凭证已更新" : "凭证已添加");
-      await loadState(); refreshKeyQuota(key.id, false);
+      await loadState(false); refreshKeyQuota(key.id, false);
     });
   });
   $("modelForm").addEventListener("submit", async event => {
@@ -1040,7 +1040,7 @@
     if (enabled && !confirm(t("调试模式会保存原始请求、执行器输入及完整的上游请求和响应，其中可能包含提示词及模型输出。认证信息会脱敏，最多保留最近 100 条或 256 MiB。继续启用？"))) return;
     busy(event.currentTarget, async () => {
       await api("/debug", jsonOptions("PATCH", { enabled }));
-      await loadState(); await loadLogs();
+      await loadState(false); await loadLogs();
       notify(enabled ? "调试模式已启用" : "调试模式已关闭");
     });
   });
@@ -1175,7 +1175,7 @@
       if (range !== "custom") reloadFirstPage();
     }
     if (data.editProxy) openPoolProxy(snapshot.proxies.find(proxy => proxy.id === data.editProxy));
-    if (data.deleteProxy && confirm(t("删除此代理？仍被绑定的代理需要先解除绑定。"))) busy(button,async () => {await api("/proxies",jsonOptions("DELETE",{id:data.deleteProxy}));await loadState();notify("代理已删除");});
+    if (data.deleteProxy && confirm(t("删除此代理？仍被绑定的代理需要先解除绑定。"))) busy(button,async () => {await api("/proxies",jsonOptions("DELETE",{id:data.deleteProxy}));await loadState(false);notify("代理已删除");});
     if (data.editKey) openKey(snapshot.keys.find(key => key.id === data.editKey));
     if (data.quotaKey) refreshKeyQuota(data.quotaKey, true);
     if (data.quotaCheck) busy(button, async () => {

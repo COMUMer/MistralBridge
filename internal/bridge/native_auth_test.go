@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -576,5 +577,52 @@ func TestNativeBootstrapPreservesUnloadedPhysicalFile(t *testing.T) {
 	}
 	if err := syncNativeAuths(nil, true); err != nil || !saved {
 		t.Fatalf("bootstrap %v, saved %v", err, saved)
+	}
+}
+
+func TestStateRefreshCanSkipNativeAuthSync(t *testing.T) {
+	isolatedState(t)
+	nativeAuthEnabled.Store(true)
+	t.Cleanup(func() { nativeAuthEnabled.Store(false); nativeAuthRoot.Store("") })
+	nativeAuthRoot.Store(filepath.Join(t.TempDir(), "missing"))
+	state.Keys = []apiKey{{ID: "one", Label: "One", Secret: "private", Enabled: true}}
+	calls := 0
+	hostCall = func(method string, payload any) (json.RawMessage, error) {
+		calls++
+		return nil, errors.New("unexpected native auth sync")
+	}
+
+	// Console mutations already sync their affected credentials. Reading state
+	// afterwards must be able to skip the full discovery/repair scan.
+	raw, _ := json.Marshal(managementRequest{Method: http.MethodGet, Path: pluginRoutePrefix + "/state", Query: url.Values{"sync": {"0"}}})
+	reply, err := HandleMethod("management.handle", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env envelope
+	if err := json.Unmarshal(reply, &env); err != nil || !env.OK {
+		t.Fatalf("reply = %s, %v", reply, err)
+	}
+	var result managementResponse
+	if err := json.Unmarshal(env.Result, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.StatusCode != http.StatusOK || calls != 0 {
+		t.Fatalf("light state status=%d host calls=%d body=%s", result.StatusCode, calls, result.Body)
+	}
+	var body struct {
+		Keys []safeKey `json:"keys"`
+	}
+	if err := json.Unmarshal(result.Body, &body); err != nil || len(body.Keys) != 1 || body.Keys[0].ID != "one" {
+		t.Fatalf("light state body = %s, %v", result.Body, err)
+	}
+
+	// A normal state request keeps discovering native edits and repairing
+	// reference files. The unreachable auth directory forces the host fallback,
+	// proving the default path still performs the native sync.
+	calls = 0
+	response := managementCall(t, "GET", "/state", "")
+	if calls == 0 || response.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("default state status=%d host calls=%d body=%s", response.StatusCode, calls, response.Body)
 	}
 }

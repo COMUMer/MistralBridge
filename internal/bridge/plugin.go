@@ -28,7 +28,7 @@ const (
 )
 
 // Release builds set this to the tag version with -ldflags -X.
-var pluginVersion = "0.5.10"
+var pluginVersion = "0.5.11"
 
 var pluginLogoURI = "data:image/png;base64," + base64.StdEncoding.EncodeToString(web.Logo)
 
@@ -1249,8 +1249,11 @@ func handleManagement(raw []byte) ([]byte, error) {
 		nativeEditMu.Lock()
 		defer nativeEditMu.Unlock()
 	}
-	// GET discovers native edits and repairs missing reference files.
-	if strings.HasSuffix(req.Path, "/state") && req.Method == http.MethodGet {
+	// GET discovers native edits and repairs missing reference files. Console
+	// refreshes after a mutation that already synchronized the affected
+	// credentials can pass sync=0 to read the current state without rescanning
+	// every plugin reference file.
+	if strings.HasSuffix(req.Path, "/state") && req.Method == http.MethodGet && req.Query.Get("sync") != "0" {
 		if err := syncNativeAuths(nil, false); err != nil {
 			return nativeManagementError(err)
 		}
