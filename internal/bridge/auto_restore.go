@@ -11,6 +11,7 @@ import (
 const (
 	autoRestoreInterval      = 30 * time.Second
 	autoRestoreCheckInterval = 5 * time.Minute
+	autoRestoreResetDelay    = 2 * time.Minute
 )
 
 var (
@@ -19,9 +20,10 @@ var (
 )
 
 // startAutoRestoreLoop watches cached reset timestamps for credentials that
-// were disabled automatically. Reaching a reset time only triggers a fresh
-// quota check; refreshKeyQuotas decides to re-enable the credential only after
-// that check succeeds and confirms that at least one pool is usable.
+// were disabled automatically. A reset time only becomes due after a fixed
+// delay, then triggers a fresh quota check; refreshKeyQuotas decides to
+// re-enable the credential only after that check succeeds and confirms that at
+// least one pool is usable.
 func startAutoRestoreLoop() {
 	autoRestoreMu.Lock()
 	if autoRestoreCancel != nil {
@@ -77,7 +79,7 @@ func quotaPeriodResetDue(hasLimit bool, remaining, usedPercent float64, resetAt 
 		return false
 	}
 	reset, err := time.Parse(time.RFC3339, resetAt)
-	return err == nil && !reset.After(now)
+	return err == nil && !reset.Add(autoRestoreResetDelay).After(now)
 }
 
 func quotaResetDue(quota keyQuota, now time.Time) bool {
@@ -103,10 +105,11 @@ func autoDisabledResetDue(quotas *keyQuotas, now time.Time) bool {
 }
 
 // checkDueAutoDisabledKeys performs a real quota query for auto-disabled
-// credentials once a cached reset time has passed. A successful query with at
-// least one usable pool re-enables the credential inside refreshKeyQuotas; a
-// failed query leaves it disabled. Repeated background checks for the same
-// credential are limited to once per autoRestoreCheckInterval.
+// credentials once a cached reset time plus autoRestoreResetDelay has passed.
+// A successful query with at least one usable pool re-enables the credential
+// inside refreshKeyQuotas; a failed query leaves it disabled. Repeated
+// background checks for the same credential are limited to once per
+// autoRestoreCheckInterval.
 func checkDueAutoDisabledKeys(now time.Time, attempts map[string]time.Time) {
 	snapshot := currentState()
 	for _, key := range snapshot.Keys {

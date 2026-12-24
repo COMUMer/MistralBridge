@@ -90,6 +90,33 @@ func TestAutoRestoreCheckFailureKeepsCredentialDisabled(t *testing.T) {
 	}
 }
 
+func TestAutoRestoreWaitsAfterResetDelay(t *testing.T) {
+	isolatedState(t)
+	now := time.Now().UTC()
+	reset := now.Add(-time.Minute).Format(time.RFC3339)
+	state.Keys = []apiKey{{
+		ID: "auto", Enabled: false, AutoDisabled: true,
+		Quotas: &keyQuotas{
+			Vibe:   keyQuota{Available: true, HasLimit: boolRef(true), Limit: 100, UsedPercent: 100, Remaining: 0, ResetAt: reset},
+			Studio: keyQuota{Available: true, HasLimit: boolRef(true), Limit: 20, UsedPercent: 100, Remaining: 0, ResetAt: time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)},
+		},
+	}}
+	var budgetCalls atomic.Int32
+	mockQuotaRestoreHost(&budgetCalls, false)
+	checkDueAutoDisabledKeys(now, map[string]time.Time{})
+	if budgetCalls.Load() != 0 {
+		t.Fatalf("quota checked before reset delay elapsed: calls=%d", budgetCalls.Load())
+	}
+	checkDueAutoDisabledKeys(now.Add(autoRestoreResetDelay), map[string]time.Time{})
+	if budgetCalls.Load() != 1 {
+		t.Fatalf("quota was not checked after reset delay: calls=%d", budgetCalls.Load())
+	}
+	key := currentState().Keys[0]
+	if !key.Enabled || key.AutoDisabled {
+		t.Fatalf("confirmed quota after reset delay did not re-enable key: %+v", key)
+	}
+}
+
 func TestAutoRestoreFutureResetDoesNotCheck(t *testing.T) {
 	isolatedState(t)
 	state.Keys = []apiKey{{
