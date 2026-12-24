@@ -99,15 +99,56 @@ func keyQuotaPeriodExhausted(hasLimit bool, remaining, usedPercent float64, rese
 	return false
 }
 
-// activeChannel applies the automatic Vibe -> Studio fallback whenever the
-// preferred channel is Vibe, including an explicit Vibe selection. An explicit
-// Studio selection remains fixed.
-func activeChannel(key apiKey) string {
-	channel := configuredChannel(key)
-	if channel == "vibe" && key.Quotas != nil && !keyQuotaUsable(key.Quotas.Vibe, time.Now()) {
-		return "studio"
+func keyQuotaExhausted(key keyQuota, now time.Time) bool {
+	if !key.Available || key.Error != "" {
+		return false
 	}
-	return channel
+	if keyQuotaPeriodExhausted(keyQuotaHasLimit(key), key.Remaining, key.UsedPercent, key.ResetAt, now) {
+		return true
+	}
+	for _, window := range key.Windows {
+		if keyQuotaPeriodExhausted(window.HasLimit, window.Remaining, window.UsedPercent, window.ResetAt, now) {
+			return true
+		}
+	}
+	return false
+}
+
+func bothQuotaPoolsExhausted(quotas *keyQuotas, now time.Time) bool {
+	if quotas == nil {
+		return false
+	}
+	return keyQuotaExhausted(quotas.Vibe, now) && keyQuotaExhausted(quotas.Studio, now)
+}
+
+// activeChannel uses the preferred channel while it is usable and otherwise
+// falls back to the other pool. Explicit channel choices act as preferences;
+// only an explicit Studio preference no longer prevents a Vibe fallback.
+func activeChannel(key apiKey) string {
+	preferred := configuredChannel(key)
+	if preferred == "" {
+		return ""
+	}
+	if key.Quotas == nil {
+		return preferred
+	}
+	now := time.Now()
+	if preferred == "vibe" {
+		if keyQuotaUsable(key.Quotas.Vibe, now) {
+			return "vibe"
+		}
+		if keyQuotaUsable(key.Quotas.Studio, now) {
+			return "studio"
+		}
+	} else {
+		if keyQuotaUsable(key.Quotas.Studio, now) {
+			return "studio"
+		}
+		if keyQuotaUsable(key.Quotas.Vibe, now) {
+			return "vibe"
+		}
+	}
+	return preferred
 }
 
 func selectedQuota(key apiKey) *keyQuota {
@@ -256,7 +297,7 @@ func evaluateQuotaCheckChannel(key apiKey, channel string) quotaCheckResult {
 // choosing the pool. The refresh is cached by quotaCacheTTL and serialized by
 // the per-key quota lock, so it adds at most one check per key per TTL.
 func refreshAutoQuotaForRequest(key apiKey, callbackID string) apiKey {
-	if configuredChannel(key) != "vibe" || key.Quotas == nil {
+	if configuredChannel(key) == "" || key.Quotas == nil {
 		return key
 	}
 	if _, exists := getNativeKey(key.ID); !exists {
@@ -271,6 +312,7 @@ func refreshAutoQuotaForRequest(key apiKey, callbackID string) apiKey {
 	}
 	key.Quotas = refreshed.Quotas
 	key.Quota = refreshed.Quota
+	key.Enabled = refreshed.Enabled
 	if refreshed.Source != "" {
 		key.Source = refreshed.Source
 	}
@@ -412,6 +454,8 @@ func refreshKeyQuotas(id string, force bool, callbackID string, nativeProxy ...s
 			quotas.Studio = merge(quotas.Studio, key.Quota)
 		}
 	}
+	before := currentState()
+	disabled := false
 	if err := mutateState(func(s *pluginState) error {
 		for i := range s.Keys {
 			if s.Keys[i].ID == key.ID {
@@ -425,6 +469,10 @@ func refreshKeyQuotas(id string, force bool, callbackID string, nativeProxy ...s
 				}
 				s.Keys[i].Quotas = &quotas
 				s.Keys[i].Quota = selectedQuota(s.Keys[i])
+				if bothQuotaPoolsExhausted(s.Keys[i].Quotas, time.Now()) && s.Keys[i].Enabled {
+					s.Keys[i].Enabled = false
+					disabled = true
+				}
 				key = s.Keys[i]
 				return nil
 			}
@@ -432,6 +480,14 @@ func refreshKeyQuotas(id string, force bool, callbackID string, nativeProxy ...s
 		return &statusError{404, "凭证已删除"}
 	}); err != nil {
 		return apiKey{}, err
+	}
+	if disabled && nativeAuthEnabled.Load() {
+		nativeEditMu.Lock()
+		syncErr := syncNativeAuthsAfterMutation(&before)
+		nativeEditMu.Unlock()
+		if syncErr != nil {
+			return apiKey{}, syncErr
+		}
 	}
 	return key, nil
 }

@@ -447,6 +447,8 @@
     "{0} 的使用渠道": "Request channel for {0}",
     "切换渠道后，新请求按所选渠道发送。": "New requests use the selected channel.",
     "选择 Vibe 时额度用尽会自动切换到 Studio；选择 Studio 会固定使用 Studio。": "With Vibe selected, exhausted quota automatically falls back to Studio; Studio is always fixed.",
+    "Studio 额度已用尽或无额度，已自动切换到 Vibe。": "Studio quota is exhausted or unavailable; switched to Vibe automatically.",
+    "Vibe 或 Studio 额度用尽时会自动切换到另一边；两边都没有额度时自动停用凭证。": "When either Vibe or Studio quota is exhausted, requests switch to the other pool; when both are exhausted, the credential is disabled automatically.",
     "测试": "Test",
     "暂无匹配凭证": "No matching credentials",
     "添加 Mistral API Key 后即可配置模型。": "Add a Mistral API key to configure models.",

@@ -12,9 +12,10 @@ import (
 func TestAutoVibeFallbackSelection(t *testing.T) {
 	future := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
 	past := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
-	key := apiKey{ID: "one", Channel: "auto", Source: "chat", Quotas: &keyQuotas{Vibe: keyQuota{
-		Available: true, HasLimit: boolRef(true), Limit: 100, UsedPercent: 20, Remaining: 80, ResetAt: future,
-	}}}
+	key := apiKey{ID: "one", Channel: "auto", Source: "chat", Quotas: &keyQuotas{
+		Vibe:   keyQuota{Available: true, HasLimit: boolRef(true), Limit: 100, UsedPercent: 20, Remaining: 80, ResetAt: future},
+		Studio: keyQuota{Available: true, HasLimit: boolRef(true), Limit: 20, UsedPercent: 0, Remaining: 20, ResetAt: future},
+	}}
 	if got := activeChannel(key); got != "vibe" {
 		t.Fatalf("usable Vibe active channel = %q", got)
 	}
@@ -49,9 +50,18 @@ func TestAutoVibeFallbackSelection(t *testing.T) {
 	}
 	key.Channel = "studio"
 	if got := activeChannel(key); got != "studio" {
-		t.Fatalf("explicit Studio channel = %q", got)
+		t.Fatalf("preferred Studio with Vibe unavailable = %q", got)
 	}
-	key.Channel = "auto"
+	key.Quotas.Vibe.Available, key.Quotas.Vibe.UsedPercent, key.Quotas.Vibe.Remaining = true, 20, 80
+	key.Quotas.Studio.UsedPercent, key.Quotas.Studio.Remaining = 100, 0
+	if got := activeChannel(key); got != "vibe" {
+		t.Fatalf("exhausted Studio fallback channel = %q", got)
+	}
+	key.Channel, key.Source = "auto", "api"
+	if got := activeChannel(key); got != "vibe" {
+		t.Fatalf("Studio-created key fallback channel = %q", got)
+	}
+	key.Channel, key.Source = "auto", "chat"
 	key.Quotas = nil
 	if got := activeChannel(key); got != "vibe" {
 		t.Fatalf("unknown Vibe quota active channel = %q", got)
@@ -121,6 +131,23 @@ func TestAutoVibeFallbackChangesCompletionChannel(t *testing.T) {
 	}
 	if _, exists := metadata["call_source"]; exists {
 		t.Fatalf("explicit Studio did not remain fixed: %+v", metadata)
+	}
+
+	state.Keys[0].Quotas.Studio.UsedPercent = 100
+	state.Keys[0].Quotas.Studio.Remaining = 0
+	if _, _, err := performCompletion(context.Background(), testNativeRequest(request), newRequestTrace(request)); err != nil {
+		t.Fatal(err)
+	}
+	if metadata["call_source"] != "vibe_code" {
+		t.Fatalf("exhausted Studio did not fall back to Vibe: %+v", metadata)
+	}
+
+	state.Keys[0].Quotas.Vibe.UsedPercent = 100
+	state.Keys[0].Quotas.Vibe.Remaining = 0
+	state.Keys[0].Quotas.Vibe.Windows[0].UsedPercent = 100
+	state.Keys[0].Quotas.Vibe.Windows[0].Remaining = 0
+	if _, _, err := performCompletion(context.Background(), testNativeRequest(request), newRequestTrace(request)); err == nil {
+		t.Fatal("both exhausted pools still sent an upstream request")
 	}
 }
 

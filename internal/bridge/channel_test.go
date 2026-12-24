@@ -86,7 +86,7 @@ func TestChannelSwitchPersistsSourceAndBudgets(t *testing.T) {
 	state.Keys = []apiKey{{ID: "key", Label: "original", Secret: "secret", BaseURL: defaultBaseURL, Enabled: true, Priority: 7, Quota: &keyQuota{Kind: "chat", Available: true, Limit: 255, Remaining: 255}}}
 	response := managementCall(t, "PATCH", "/keys/channel", `{"id":"key","channel":"studio"}`)
 	var key safeKey
-	if response.StatusCode != 200 || json.Unmarshal(response.Body, &key) != nil || key.Source != "chat" || key.ActiveChannel != "studio" || key.Quota == nil || key.Quota.Available || key.Quotas.Vibe.Limit != 255 {
+	if response.StatusCode != 200 || json.Unmarshal(response.Body, &key) != nil || key.Source != "chat" || key.Channel != "studio" || key.ActiveChannel != "vibe" || key.Quota == nil || !key.Quota.Available || key.Quotas.Vibe.Limit != 255 {
 		t.Fatalf("switch result: %s", response.Body)
 	}
 	response = managementCall(t, "PATCH", "/keys", `{"id":"key","label":"edited","enabled":true,"priority":7}`)
@@ -131,7 +131,7 @@ func TestDualQuotasSurviveIdentityFailureAndPartialBudget(t *testing.T) {
 	}
 	response := managementCall(t, "POST", "/keys/quota", `{"id":"key","force":true}`)
 	var key safeKey
-	if response.StatusCode != 200 || json.Unmarshal(response.Body, &key) != nil || key.Quotas == nil || key.Source != "chat" || key.ActiveChannel != "studio" {
+	if response.StatusCode != 200 || json.Unmarshal(response.Body, &key) != nil || key.Quotas == nil || key.Source != "chat" || key.Channel != "studio" || key.ActiveChannel != "vibe" {
 		t.Fatalf("refresh: %s", response.Body)
 	}
 	if !key.Quotas.Vibe.Available || key.Quotas.Vibe.Remaining != 200 || !key.Quotas.Vibe.UpdatedAt.Equal(oldTime) || key.Quotas.Vibe.Error == "" {

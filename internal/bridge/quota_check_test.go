@@ -50,7 +50,7 @@ func TestEvaluateQuotaCheck(t *testing.T) {
 		Vibe:   keyQuota{Available: true, Limit: 10, Remaining: 10},
 		Studio: keyQuota{Available: true, Limit: 20, UsedPercent: 100, Remaining: 0, Currency: "EUR"},
 	}}
-	got = evaluateQuotaCheck(studio)
+	got = evaluateQuotaCheckChannel(studio, "studio")
 	if got.Channel != "studio" || !got.OverLimit || got.Usable || !got.Periods[0].Exhausted {
 		t.Fatalf("studio exhausted check = %+v", got)
 	}
@@ -77,7 +77,7 @@ func TestQuotaCheckEndpoint(t *testing.T) {
 		switch {
 		case strings.HasSuffix(request.URL, "/billing/budget"):
 			if exhausted.Load() {
-				body = `{"vibe_budget":{"initial_budget":200,"usage_percentage":25,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z"},"api_budget":{"initial_budget":20,"usage_percentage":100,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z","windows":[{"name":"week","counts_for":"user","usage_percentage":100,"resets_at":"2026-12-28T00:00:00Z"}]}}`
+				body = `{"vibe_budget":{"initial_budget":200,"usage_percentage":100,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z"},"api_budget":{"initial_budget":20,"usage_percentage":100,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z","windows":[{"name":"week","counts_for":"user","usage_percentage":100,"resets_at":"2026-12-28T00:00:00Z"}]}}`
 			} else {
 				body = `{"vibe_budget":{"initial_budget":200,"usage_percentage":25,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z"},"api_budget":{"initial_budget":20,"usage_percentage":50,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z","windows":[{"name":"week","counts_for":"user","usage_percentage":50,"resets_at":"2026-12-28T00:00:00Z"}]}}`
 			}
@@ -114,6 +114,9 @@ func TestQuotaCheckEndpoint(t *testing.T) {
 	}
 	if len(result.Periods) != 2 || !result.Periods[0].Exhausted || !result.Periods[1].Exhausted {
 		t.Fatalf("exhausted periods = %+v", result.Periods)
+	}
+	if state.Keys[0].Enabled {
+		t.Fatal("credential with both pools exhausted was not disabled automatically")
 	}
 
 	response := managementCall(t, "POST", "/keys/quota/check", `{}`)
