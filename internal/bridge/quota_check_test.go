@@ -108,15 +108,24 @@ func TestQuotaCheckEndpoint(t *testing.T) {
 	}
 
 	exhausted.Store(true)
-	result, _, status = check()
+	result, key, status = check()
 	if status != http.StatusOK || result.Usable || !result.OverLimit || !result.PayAsYouGo || calls.Load() != 6 {
 		t.Fatalf("exhausted endpoint result=%+v status=%d calls=%d", result, status, calls.Load())
 	}
 	if len(result.Periods) != 2 || !result.Periods[0].Exhausted || !result.Periods[1].Exhausted {
 		t.Fatalf("exhausted periods = %+v", result.Periods)
 	}
-	if state.Keys[0].Enabled {
-		t.Fatal("credential with both pools exhausted was not disabled automatically")
+	if state.Keys[0].Enabled || !state.Keys[0].AutoDisabled || key.Enabled || !key.AutoDisabled {
+		t.Fatalf("credential with both pools exhausted was not disabled automatically: state=%+v key=%+v", state.Keys[0], key)
+	}
+
+	exhausted.Store(false)
+	result, key, status = check()
+	if status != http.StatusOK || !result.Usable || result.OverLimit || !key.Enabled || key.AutoDisabled {
+		t.Fatalf("recovered endpoint result=%+v key=%+v status=%d", result, key, status)
+	}
+	if !state.Keys[0].Enabled || state.Keys[0].AutoDisabled {
+		t.Fatalf("credential was not re-enabled after quota recovery: %+v", state.Keys[0])
 	}
 
 	response := managementCall(t, "POST", "/keys/quota/check", `{}`)

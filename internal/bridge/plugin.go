@@ -28,7 +28,7 @@ const (
 )
 
 // Release builds set this to the tag version with -ldflags -X.
-var pluginVersion = "0.5.11"
+var pluginVersion = "0.5.12"
 
 var pluginLogoURI = "data:image/png;base64," + base64.StdEncoding.EncodeToString(web.Logo)
 
@@ -58,6 +58,7 @@ type apiKey struct {
 	Secret         string     `json:"secret"`
 	BaseURL        string     `json:"base_url,omitempty"`
 	Enabled        bool       `json:"enabled"`
+	AutoDisabled   bool       `json:"auto_disabled,omitempty"`
 	Priority       int        `json:"priority"`
 	Channel        string     `json:"channel,omitempty"`
 	Source         string     `json:"source,omitempty"`
@@ -123,6 +124,7 @@ type safeKey struct {
 	Masked        string     `json:"masked"`
 	BaseURL       string     `json:"base_url"`
 	Enabled       bool       `json:"enabled"`
+	AutoDisabled  bool       `json:"auto_disabled,omitempty"`
 	Priority      int        `json:"priority"`
 	Channel       string     `json:"channel"`
 	Source        string     `json:"source,omitempty"`
@@ -571,6 +573,11 @@ func saveKey(body []byte, editing bool) ([]byte, error) {
 				input.Source = keySource(old)
 				input.Quota = selectedQuota(input)
 			}
+			if input.Enabled == old.Enabled {
+				input.AutoDisabled = old.AutoDisabled
+			} else {
+				input.AutoDisabled = false
+			}
 			if input.ProxyMode != "pool" {
 				input.ProxyID = ""
 			}
@@ -590,6 +597,7 @@ func saveKey(body []byte, editing bool) ([]byte, error) {
 			}
 			input.ID = randomID()
 			input.Enabled = true
+			input.AutoDisabled = false
 			input.Quota = nil
 			input.CreatedAt = time.Now().UTC()
 			s.Keys = append(s.Keys, input)
@@ -687,6 +695,7 @@ func toggleKey(body []byte) ([]byte, error) {
 			} else {
 				s.Keys[i].Enabled = !nativeEnabled(s.Keys[i])
 			}
+			s.Keys[i].AutoDisabled = false
 		}
 		if found != len(selected) {
 			return &statusError{404, "凭证不存在"}
@@ -995,7 +1004,7 @@ func publicKeyFromState(settings pluginState, key apiKey) safeKey {
 	if channel == "" {
 		channel = "auto"
 	}
-	return safeKey{keyProxyView: publicKeyProxy(settings, key), ID: key.ID, Label: key.Label, Masked: "••••" + last, BaseURL: key.BaseURL, Enabled: nativeEnabled(key), Priority: nativePriority(key), Channel: channel, Source: keySource(key), ActiveChannel: activeChannel(key), Quotas: key.Quotas, Quota: selectedQuota(key), CreatedAt: key.CreatedAt}
+	return safeKey{keyProxyView: publicKeyProxy(settings, key), ID: key.ID, Label: key.Label, Masked: "••••" + last, BaseURL: key.BaseURL, Enabled: nativeEnabled(key), AutoDisabled: key.AutoDisabled, Priority: nativePriority(key), Channel: channel, Source: keySource(key), ActiveChannel: activeChannel(key), Quotas: key.Quotas, Quota: selectedQuota(key), CreatedAt: key.CreatedAt}
 }
 
 func managementJSON(value any) ([]byte, error) {

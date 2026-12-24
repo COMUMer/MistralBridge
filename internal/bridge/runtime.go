@@ -28,10 +28,17 @@ var hostTransport HostTransport = func(string, []byte) ([]byte, int, error) {
 }
 
 // Initialize installs the host transport before the host starts making plugin calls.
-func Initialize(transport HostTransport) { hostTransport = transport }
+func Initialize(transport HostTransport) {
+	hostTransport = transport
+	startAutoRestoreLoop()
+}
 
 // Shutdown releases the plugin's proxy transports.
-func Shutdown() { closeTelemetry(); closeProxyTransport() }
+func Shutdown() {
+	stopAutoRestoreLoop()
+	closeTelemetry()
+	closeProxyTransport()
+}
 
 func okEnvelope(value any) ([]byte, error) {
 	result, err := json.Marshal(value)

@@ -469,8 +469,16 @@ func refreshKeyQuotas(id string, force bool, callbackID string, nativeProxy ...s
 				}
 				s.Keys[i].Quotas = &quotas
 				s.Keys[i].Quota = selectedQuota(s.Keys[i])
-				if bothQuotaPoolsExhausted(s.Keys[i].Quotas, time.Now()) && s.Keys[i].Enabled {
-					s.Keys[i].Enabled = false
+				now := time.Now()
+				if bothQuotaPoolsExhausted(s.Keys[i].Quotas, now) {
+					if s.Keys[i].Enabled {
+						s.Keys[i].Enabled = false
+						s.Keys[i].AutoDisabled = true
+						disabled = true
+					}
+				} else if s.Keys[i].AutoDisabled && (keyQuotaUsable(s.Keys[i].Quotas.Vibe, now) || keyQuotaUsable(s.Keys[i].Quotas.Studio, now)) {
+					s.Keys[i].Enabled = true
+					s.Keys[i].AutoDisabled = false
 					disabled = true
 				}
 				key = s.Keys[i]

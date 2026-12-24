@@ -760,8 +760,9 @@
       const channelName = active === "vibe" ? "Vibe" : active === "studio" ? "Studio / API" : t("待识别，可手动选择");
       const refreshing = refreshingAll || refreshingKeys.has(key.id);
       const url = key.base_url || "https://api.mistral.ai/v1";
+      const statusText = key.enabled ? t("已启用") : key.auto_disabled ? t("额度自动停用") : t("已停用");
       return `<article class="key-card">
-        <div class="key-head"><div class="key-name">${escapeHTML(key.label)}<span class="badge ${key.enabled ? "success" : ""}">${key.enabled ? t("已启用") : t("已停用")}</span></div><button class="switch" role="switch" aria-checked="${key.enabled}" aria-label="${escapeHTML(key.enabled ? t("已启用") : t("已停用"))}" data-toggle-key="${escapeHTML(key.id)}" type="button"><span class="switch-track"></span></button></div>
+        <div class="key-head"><div class="key-name">${escapeHTML(key.label)}<span class="badge ${key.enabled ? "success" : ""}">${statusText}</span></div><button class="switch" role="switch" aria-checked="${key.enabled}" aria-label="${escapeHTML(statusText)}" data-toggle-key="${escapeHTML(key.id)}" type="button"><span class="switch-track"></span></button></div>
         <div class="key-ident"><span class="sub mono">${escapeHTML(key.masked)}</span><span class="sub mono key-url" title="${escapeHTML(url)}">${escapeHTML(url)}</span></div>
         <div class="key-meta"><span class="badge">${t("优先级 {0}", Number(key.priority || 0))}</span><span class="badge" title="${escapeHTML(t(key.proxy_address || ""))}">${escapeHTML(proxyLabel(key))}</span></div>
         <div class="key-quotas">${renderKeyQuota(key, "vibe")}${renderKeyQuota(key, "studio")}</div>
@@ -775,7 +776,7 @@
     if (index < 0) return;
     // A slow quota response must not undo a channel switch or credential edit.
     const current = snapshot.keys[index];
-    snapshot.keys[index] = { ...current, source: updated.source, active_channel: updated.active_channel, enabled: updated.enabled, quotas: updated.quotas, quota: updated.quota };
+    snapshot.keys[index] = { ...current, source: updated.source, active_channel: updated.active_channel, enabled: updated.enabled, auto_disabled: updated.auto_disabled, quotas: updated.quotas, quota: updated.quota };
   }
   async function refreshKeyQuota(id, force) {
     if (!id || refreshingAll || refreshingKeys.has(id)) return;

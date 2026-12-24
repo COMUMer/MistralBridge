@@ -115,6 +115,7 @@
     "筛选模型状态": "Filter by model status",
     "全部状态": "All statuses",
     "已启用": "Enabled",
+    "额度自动停用": "Auto-disabled (quota)",
     "未启用": "Disabled",
     "↻ 拉取目录": "↻ Fetch catalog",
     "＋ 添加映射": "＋ Add mapping",
