@@ -82,7 +82,7 @@ func TestParseBudgetWindowsWithoutAmounts(t *testing.T) {
 		t.Fatalf("5h window without amount = %+v", quota.Windows[1])
 	}
 	key := apiKey{ID: "one", Channel: "vibe", Source: "chat", Quotas: &keyQuotas{Vibe: quota}}
-	check := evaluateQuotaCheck(key)
+	check := evaluateQuotaCheckChannel(key, "vibe")
 	if check.Usable || !check.OverLimit || len(check.Periods) != 4 || check.Periods[1].HasLimit || !check.Periods[2].Exhausted {
 		t.Fatalf("quota check without amounts = %+v", check)
 	}

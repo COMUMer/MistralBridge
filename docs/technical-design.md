@@ -114,7 +114,7 @@ flowchart LR
 
 额度检查 `POST /keys/quota/check` 始终刷新该凭证，检查当前使用渠道的月度额度与 `windows` 中每个周期是否仍有剩余，返回 `usable`、`over_limit`、按周期明细和最新 `safeKey`；按量付费开启时仍判定套餐额度是否超限，并在界面提示超额可能继续计费。Mistral 的 `windows` 条目可能省略 `amount`/`used` 字段，此时仍保存 `usage_percentage`、`resets_at` 并展示周度等周期；`has_limit` 用于区分是否存在可用的绝对额度金额，超限判断则始终以百分比为准。部分账号也可能只返回 `usage_percentage` 和 `resets_at`，此时月度额度同样可以仅按百分比展示，周度等窗口仍保留。
 
-使用渠道为 `auto`（按来源）的 Vibe Key 会在执行请求前检查 Vibe 的月度及全部 `windows`：任一周期耗尽、已无可用额度或 Vibe 额度不可用时，该请求改用 Studio 发送（不写入 `call_source`），Vibe 额度恢复或 `reset_at` 到期后自动切回。请求前若额度缓存超过 5 分钟，会在调度锁外按 Key 串行刷新一次；显式选择 `vibe` 或 `studio` 的凭证不会被自动覆盖。原生凭证引用文件的同步只处理本次变更涉及的 Key（模型映射或模型绑定变化时更新全部 Key 的 `bridge_models_revision`）；启用、停用和编辑不再为此读取或重写所有 CPA 凭证文件。控制台在批量或单条启停后直接使用响应中的最新状态，不再重新请求 `/state` 触发全量同步。
+当前渠道为 `vibe` 的 Key（包括 `auto` 按来源和手动选择 `vibe`）会在执行请求前检查 Vibe 的月度及全部 `windows`：任一周期耗尽、已无可用额度或 Vibe 额度不可用时，该请求改用 Studio 发送（不写入 `call_source`），Vibe 额度恢复或 `reset_at` 到期后自动切回。请求前若额度缓存超过 5 分钟，会在调度锁外按 Key 串行刷新一次；显式选择 `studio` 的凭证会固定使用 Studio，不会被自动覆盖。原生凭证引用文件的同步只处理本次变更涉及的 Key（模型映射或模型绑定变化时更新全部 Key 的 `bridge_models_revision`）；启用、停用和编辑不再为此读取或重写所有 CPA 凭证文件。控制台在批量或单条启停后直接使用响应中的最新状态，不再重新请求 `/state` 触发全量同步。
 
 `PATCH /proxy` 接收 `proxy_url` 字符串；空字符串恢复沿用 CPA 配置。配置经过协议、主机和端口校验，并通过现有原子状态写入持久化；保存失败时回滚。代理支持 URL 中的认证信息，设置页直接显示地址。聊天请求开始时读取代理配置快照，保存变更不切换正在进行的流。代理 Transport 复用连接，切换配置或插件关闭时清理空闲连接。
 

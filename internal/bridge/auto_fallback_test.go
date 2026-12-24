@@ -44,8 +44,12 @@ func TestAutoVibeFallbackSelection(t *testing.T) {
 	}
 
 	key.Channel = "vibe"
-	if got := activeChannel(key); got != "vibe" {
-		t.Fatalf("explicit Vibe channel = %q", got)
+	if got := activeChannel(key); got != "studio" {
+		t.Fatalf("explicit Vibe fallback channel = %q", got)
+	}
+	key.Channel = "studio"
+	if got := activeChannel(key); got != "studio" {
+		t.Fatalf("explicit Studio channel = %q", got)
 	}
 	key.Channel = "auto"
 	key.Quotas = nil
@@ -98,12 +102,32 @@ func TestAutoVibeFallbackChangesCompletionChannel(t *testing.T) {
 	if metadata["call_source"] != "vibe_code" {
 		t.Fatalf("recovered Vibe did not switch back: %+v", metadata)
 	}
+
+	state.Keys[0].Channel = "vibe"
+	state.Keys[0].Quotas.Vibe.Windows[0].UsedPercent = 100
+	state.Keys[0].Quotas.Vibe.Windows[0].Remaining = 0
+	if _, _, err := performCompletion(context.Background(), testNativeRequest(request), newRequestTrace(request)); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := metadata["call_source"]; exists {
+		t.Fatalf("explicit Vibe did not fall back to Studio: %+v", metadata)
+	}
+
+	state.Keys[0].Channel = "studio"
+	state.Keys[0].Quotas.Vibe.Windows[0].UsedPercent = 40
+	state.Keys[0].Quotas.Vibe.Windows[0].Remaining = 30
+	if _, _, err := performCompletion(context.Background(), testNativeRequest(request), newRequestTrace(request)); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := metadata["call_source"]; exists {
+		t.Fatalf("explicit Studio did not remain fixed: %+v", metadata)
+	}
 }
 
 func TestAutoFallbackRefreshesStaleQuotaBeforeRequest(t *testing.T) {
 	isolatedState(t)
 	future := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
-	state.Keys = []apiKey{{ID: "key", Secret: "secret", Channel: "auto", Source: "chat", Enabled: true, Quotas: &keyQuotas{
+	state.Keys = []apiKey{{ID: "key", Secret: "secret", Channel: "vibe", Source: "chat", Enabled: true, Quotas: &keyQuotas{
 		Vibe:      keyQuota{Kind: "chat", Available: true, HasLimit: boolRef(true), Limit: 100, Used: 0, Remaining: 100, UsedPercent: 0, ResetAt: future, UpdatedAt: time.Now().Add(-time.Hour).UTC()},
 		Studio:    keyQuota{Kind: "api", Available: true, HasLimit: boolRef(true), Limit: 20, Used: 0, Remaining: 20, UsedPercent: 0, ResetAt: future},
 		UpdatedAt: time.Now().Add(-time.Hour).UTC(),

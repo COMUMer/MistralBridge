@@ -28,20 +28,20 @@ func TestEvaluateQuotaCheck(t *testing.T) {
 	}
 
 	quota.Windows[0].Used, quota.Windows[0].UsedPercent, quota.Windows[0].Remaining = 100, 100, 0
-	got = evaluateQuotaCheck(key)
+	got = evaluateQuotaCheckChannel(key, "vibe")
 	if !got.Available || got.Usable || !got.OverLimit || !got.Periods[1].Exhausted || got.Periods[0].Exhausted {
 		t.Fatalf("weekly exhausted check = %+v", got)
 	}
 
 	key.Quotas.Vibe.Windows[0].Used, key.Quotas.Vibe.Windows[0].UsedPercent, key.Quotas.Vibe.Windows[0].Remaining = 40, 40, 60
 	key.Quotas.Vibe.Used, key.Quotas.Vibe.UsedPercent, key.Quotas.Vibe.Remaining = 200, 100, 0
-	got = evaluateQuotaCheck(key)
+	got = evaluateQuotaCheckChannel(key, "vibe")
 	if !got.OverLimit || got.Usable || !got.Periods[0].Exhausted || got.Periods[1].Exhausted {
 		t.Fatalf("monthly exhausted check = %+v", got)
 	}
 
 	key.Quotas.Vibe.Error = "额度暂不可用（HTTP 429）"
-	got = evaluateQuotaCheck(key)
+	got = evaluateQuotaCheckChannel(key, "vibe")
 	if got.Available || got.Usable || got.OverLimit || got.Error != key.Quotas.Vibe.Error || len(got.Periods) != 0 {
 		t.Fatalf("refresh error check = %+v", got)
 	}
@@ -64,7 +64,7 @@ func TestEvaluateQuotaCheck(t *testing.T) {
 
 func TestQuotaCheckEndpoint(t *testing.T) {
 	isolatedState(t)
-	state.Keys = []apiKey{{ID: "one", Label: "One", Secret: "secret", Enabled: true, Source: "chat", Channel: "vibe"}}
+	state.Keys = []apiKey{{ID: "one", Label: "One", Secret: "secret", Enabled: true, Source: "chat", Channel: "studio"}}
 	var calls atomic.Int32
 	var exhausted atomic.Bool
 	hostCall = func(method string, payload any) (json.RawMessage, error) {
@@ -77,12 +77,12 @@ func TestQuotaCheckEndpoint(t *testing.T) {
 		switch {
 		case strings.HasSuffix(request.URL, "/billing/budget"):
 			if exhausted.Load() {
-				body = `{"vibe_budget":{"initial_budget":200,"usage_percentage":100,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z","windows":[{"name":"week","counts_for":"user","usage_percentage":100,"resets_at":"2026-12-28T00:00:00Z"}]},"api_budget":{"initial_budget":20,"usage_percentage":50}}`
+				body = `{"vibe_budget":{"initial_budget":200,"usage_percentage":25,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z"},"api_budget":{"initial_budget":20,"usage_percentage":100,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z","windows":[{"name":"week","counts_for":"user","usage_percentage":100,"resets_at":"2026-12-28T00:00:00Z"}]}}`
 			} else {
-				body = `{"vibe_budget":{"initial_budget":200,"usage_percentage":25,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z","windows":[{"name":"week","counts_for":"user","usage_percentage":40,"resets_at":"2026-12-28T00:00:00Z"}]},"api_budget":{"initial_budget":20,"usage_percentage":50}}`
+				body = `{"vibe_budget":{"initial_budget":200,"usage_percentage":25,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z"},"api_budget":{"initial_budget":20,"usage_percentage":50,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z","windows":[{"name":"week","counts_for":"user","usage_percentage":50,"resets_at":"2026-12-28T00:00:00Z"}]}}`
 			}
 		case strings.HasSuffix(request.URL, "/billing/subscription"):
-			body = `{"plan_name":"PRO","vibe_payg_enabled":true}`
+			body = `{"plan_name":"PRO","payg_enabled":true,"vibe_payg_enabled":true}`
 		}
 		return json.Marshal(upstreamResponse{StatusCode: http.StatusOK, Body: []byte(body)})
 	}
@@ -103,8 +103,8 @@ func TestQuotaCheckEndpoint(t *testing.T) {
 	if status != http.StatusOK || !result.Usable || result.OverLimit || len(result.Periods) != 2 || result.Periods[1].HasLimit || calls.Load() != 3 {
 		t.Fatalf("usable endpoint result=%+v key=%+v status=%d calls=%d", result, key, status, calls.Load())
 	}
-	if key.Quotas == nil || len(key.Quotas.Vibe.Windows) != 1 || key.Quotas.Vibe.Windows[0].HasLimit || key.Quotas.Vibe.PayAsYouGo != true {
-		t.Fatalf("refreshed key quota = %+v", key.Quotas)
+	if result.Channel != "studio" || key.Quotas == nil || len(key.Quotas.Studio.Windows) != 1 || key.Quotas.Studio.Windows[0].HasLimit || key.Quotas.Studio.PayAsYouGo != true {
+		t.Fatalf("refreshed key quota = %+v check=%+v", key.Quotas, result)
 	}
 
 	exhausted.Store(true)

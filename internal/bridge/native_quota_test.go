@@ -168,8 +168,20 @@ func TestNativeQuotaFailureStalenessAndZeroPAYG(t *testing.T) {
 	}
 	key.Quotas.Vibe = keyQuota{Available: true, Limit: 10, UsedPercent: 120, Remaining: 0}
 	result, err = normalizeNativeQuota(key)
-	if err != nil || result.Groups[0].Buckets[0].RemainingFraction != 0 {
-		t.Fatal("over-budget fraction not clamped")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, group := range result.Groups {
+		if strings.HasPrefix(group.DisplayName, "Vibe") && len(group.Buckets) > 0 {
+			found = true
+			if group.Buckets[0].RemainingFraction != 0 {
+				t.Fatalf("over-budget fraction not clamped: %+v", group.Buckets[0])
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("over-budget Vibe bucket missing: %+v", result.Groups)
 	}
 }
 

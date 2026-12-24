@@ -99,15 +99,13 @@ func keyQuotaPeriodExhausted(hasLimit bool, remaining, usedPercent float64, rese
 	return false
 }
 
-// activeChannel applies the automatic Vibe -> Studio fallback only to keys
-// whose channel is left on By source (plus Vibe-created keys). Explicit channel
-// choices remain fixed.
+// activeChannel applies the automatic Vibe -> Studio fallback whenever the
+// preferred channel is Vibe, including an explicit Vibe selection. An explicit
+// Studio selection remains fixed.
 func activeChannel(key apiKey) string {
 	channel := configuredChannel(key)
-	if channel == "vibe" && (key.Channel == "" || key.Channel == "auto") && key.Quotas != nil {
-		if !keyQuotaUsable(key.Quotas.Vibe, time.Now()) {
-			return "studio"
-		}
+	if channel == "vibe" && key.Quotas != nil && !keyQuotaUsable(key.Quotas.Vibe, time.Now()) {
+		return "studio"
 	}
 	return channel
 }
@@ -199,7 +197,11 @@ func quotaPeriodExhausted(hasLimit bool, remaining, usedPercent float64) bool {
 }
 
 func evaluateQuotaCheck(key apiKey) quotaCheckResult {
-	result := quotaCheckResult{ID: key.ID, Channel: activeChannel(key), Periods: []quotaPeriodCheck{}}
+	return evaluateQuotaCheckChannel(key, activeChannel(key))
+}
+
+func evaluateQuotaCheckChannel(key apiKey, channel string) quotaCheckResult {
+	result := quotaCheckResult{ID: key.ID, Channel: channel, Periods: []quotaPeriodCheck{}}
 	if result.Channel == "" {
 		result.Error = "尚未识别凭证来源，请选择使用渠道"
 		return result
@@ -209,7 +211,7 @@ func evaluateQuotaCheck(key apiKey) quotaCheckResult {
 		return result
 	}
 	var quota *keyQuota
-	if result.Channel == "vibe" {
+	if channel == "vibe" {
 		quota = &key.Quotas.Vibe
 	} else {
 		quota = &key.Quotas.Studio
@@ -254,10 +256,7 @@ func evaluateQuotaCheck(key apiKey) quotaCheckResult {
 // choosing the pool. The refresh is cached by quotaCacheTTL and serialized by
 // the per-key quota lock, so it adds at most one check per key per TTL.
 func refreshAutoQuotaForRequest(key apiKey, callbackID string) apiKey {
-	if key.Channel != "" && key.Channel != "auto" {
-		return key
-	}
-	if keySource(key) != "chat" || key.Quotas == nil {
+	if configuredChannel(key) != "vibe" || key.Quotas == nil {
 		return key
 	}
 	if _, exists := getNativeKey(key.ID); !exists {
