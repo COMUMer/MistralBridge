@@ -32,6 +32,7 @@ type keyQuota struct {
 	Plan        string           `json:"plan,omitempty"`
 	Kind        string           `json:"kind,omitempty"`
 	Available   bool             `json:"available"`
+	HasLimit    *bool            `json:"has_limit,omitempty"`
 	Limit       float64          `json:"limit"`
 	Used        float64          `json:"used"`
 	Remaining   float64          `json:"remaining"`
@@ -143,6 +144,18 @@ type quotaCheckResult struct {
 	Periods    []quotaPeriodCheck `json:"periods"`
 }
 
+func keyQuotaHasLimit(quota keyQuota) bool {
+	if quota.HasLimit != nil {
+		return *quota.HasLimit
+	}
+	// Older persisted states always stored a limit, including an explicit zero.
+	return true
+}
+
+func boolRef(value bool) *bool {
+	return &value
+}
+
 func quotaPeriodExhausted(hasLimit bool, remaining, usedPercent float64) bool {
 	return usedPercent >= 100 || (hasLimit && remaining <= 0)
 }
@@ -174,11 +187,12 @@ func evaluateQuotaCheck(key apiKey) quotaCheckResult {
 		return result
 	}
 	result.Available = true
+	monthlyHasLimit := keyQuotaHasLimit(*quota)
 	periods := make([]quotaPeriodCheck, 0, 1+len(quota.Windows))
 	periods = append(periods, quotaPeriodCheck{
-		Name: "month", HasLimit: true, Limit: quota.Limit, Used: quota.Used, Remaining: quota.Remaining,
+		Name: "month", HasLimit: monthlyHasLimit, Limit: quota.Limit, Used: quota.Used, Remaining: quota.Remaining,
 		UsedPercent: quota.UsedPercent, ResetAt: quota.ResetAt,
-		Exhausted: quotaPeriodExhausted(true, quota.Remaining, quota.UsedPercent),
+		Exhausted: quotaPeriodExhausted(monthlyHasLimit, quota.Remaining, quota.UsedPercent),
 	})
 	for _, window := range quota.Windows {
 		periods = append(periods, quotaPeriodCheck{
@@ -471,10 +485,17 @@ func parseBudget(raw json.RawMessage, kind, plan string, payg bool, now time.Tim
 	quota.Currency = strings.TrimSpace(detail.Currency)
 	if detail.Limit != nil && detail.Percentage != nil && *detail.Limit >= 0 {
 		quota.Available = true
+		quota.HasLimit = boolRef(true)
 		quota.Limit = *detail.Limit
 		quota.UsedPercent = max(0, *detail.Percentage)
 		quota.Used = quota.Limit * quota.UsedPercent / 100
 		quota.Remaining = max(0, quota.Limit-quota.Used)
+		quota.ResetAt = detail.ResetAt
+	} else if detail.Percentage != nil {
+		// The account may expose only a percentage without a numeric budget.
+		quota.Available = true
+		quota.HasLimit = boolRef(false)
+		quota.UsedPercent = max(0, *detail.Percentage)
 		quota.ResetAt = detail.ResetAt
 	}
 	windows := make([]keyQuotaWindow, 0, len(detail.Windows))
@@ -486,19 +507,37 @@ func parseBudget(raw json.RawMessage, kind, plan string, payg bool, now time.Tim
 			continue
 		}
 		if name == "month" || name == "member_month" {
-			if quota.ResetAt == "" {
+			if win.ResetsAt != "" && (quota.ResetAt == "" || !quota.Available) {
 				quota.ResetAt = win.ResetsAt
 			}
-			if !quota.Available && win.Amount != nil && win.UsagePercentage != nil && *win.Amount >= 0 {
-				quota.Available = true
-				quota.Limit = *win.Amount
-				quota.UsedPercent = max(0, *win.UsagePercentage)
-				quota.Used = quota.Limit * quota.UsedPercent / 100
-				if win.Used != nil {
-					quota.Used = max(0, *win.Used)
+			if !quota.Available {
+				var monthPercent *float64
+				if win.UsagePercentage != nil {
+					value := max(0, *win.UsagePercentage)
+					monthPercent = &value
+				} else if win.Amount != nil && *win.Amount > 0 && win.Used != nil {
+					value := max(0, *win.Used / *win.Amount * 100)
+					monthPercent = &value
 				}
-				quota.Remaining = max(0, quota.Limit-quota.Used)
-				quota.ResetAt = win.ResetsAt
+				monthAmount := win.Amount
+				if monthAmount == nil {
+					monthAmount = detail.Limit
+				}
+				if monthPercent != nil {
+					quota.Available = true
+					quota.UsedPercent = *monthPercent
+					if monthAmount != nil && *monthAmount >= 0 {
+						quota.HasLimit = boolRef(true)
+						quota.Limit = *monthAmount
+						quota.Used = quota.Limit * quota.UsedPercent / 100
+						if win.Used != nil {
+							quota.Used = max(0, *win.Used)
+						}
+						quota.Remaining = max(0, quota.Limit-quota.Used)
+					} else {
+						quota.HasLimit = boolRef(false)
+					}
+				}
 			}
 			continue
 		}

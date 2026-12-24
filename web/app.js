@@ -653,15 +653,16 @@
     const available = quota?.available;
     const active = activeKeyChannel(key) === channel;
     const currency = quota?.currency || "";
-    const remaining = available ? `${quota.remaining.toFixed(2)} ${currency}` : "—";
+    const hasLimit = quota?.has_limit !== false;
+    const remaining = available ? (hasLimit ? `${quota.remaining.toFixed(2)} ${currency}` : `${Number(quota.used_percent || 0).toFixed(1)}%`) : "—";
     const percent = available ? Math.max(0, Math.min(100, 100 - quota.used_percent)) : 0;
     const error = systemMessage(quota?.error);
     const usage = available
-      ? t("{0} · 重置 {1}", `${Number(quota.used_percent || 0).toFixed(1)}%`, quotaDateText(quota?.reset_at))
+      ? hasLimit ? t("{0} · 重置 {1}", `${Number(quota.used_percent || 0).toFixed(1)}%`, quotaDateText(quota?.reset_at)) : t("重置 {0}", quotaDateText(quota?.reset_at))
       : error || t("尚未获取额度");
     const details = [t("点击切换至 {0} 渠道", channelName)];
     if (quota?.plan) details.push(t("{0} · 重置 {1}", quota.plan, dateText(quota.reset_at)));
-    if (available) details.push(t("已用 {0} / {1} {2} · {3}%", quota.used.toFixed(2), quota.limit.toFixed(2), currency, quota.used_percent.toFixed(1)));
+    if (available) details.push(hasLimit ? t("已用 {0} / {1} {2} · {3}%", quota.used.toFixed(2), quota.limit.toFixed(2), currency, quota.used_percent.toFixed(1)) : t("{0}已用 {1}%", t("月度"), Number(quota.used_percent || 0).toFixed(1)));
     if (available) details.push(t(quota.pay_as_you_go ? "已开启超额按量付费" : "按套餐额度使用"));
     if (quota?.updated_at) details.push(t("更新于 {0}", dateText(quota.updated_at)));
     const windows = (quota?.windows || []).map(window => renderQuotaWindow(window, currency)).join("");

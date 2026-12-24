@@ -159,11 +159,12 @@ func nativeQuotaBuckets(q keyQuota, note string) []nativeQuotaBucket {
 		return description
 	}
 	if q.Available {
+		monthlyHasLimit := keyQuotaHasLimit(q)
 		buckets = append(buckets, nativeQuotaBucket{
 			Window:            "monthly",
-			RemainingFraction: quotaFraction(q.Limit, q.Remaining, q.UsedPercent, true),
+			RemainingFraction: quotaFraction(q.Limit, q.Remaining, q.UsedPercent, monthlyHasLimit),
 			ResetTime:         q.ResetAt,
-			Description:       describe("月度", q.Limit, q.Used, q.Remaining, q.UsedPercent, true, true),
+			Description:       describe("月度", q.Limit, q.Used, q.Remaining, q.UsedPercent, monthlyHasLimit, true),
 		})
 	}
 	for _, window := range q.Windows {

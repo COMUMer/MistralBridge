@@ -28,7 +28,7 @@ const (
 )
 
 // Release builds set this to the tag version with -ldflags -X.
-var pluginVersion = "0.5.4"
+var pluginVersion = "0.5.5"
 
 var pluginLogoURI = "data:image/png;base64," + base64.StdEncoding.EncodeToString(web.Logo)
 

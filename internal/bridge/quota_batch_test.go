@@ -86,6 +86,28 @@ func TestParseBudgetWindowsWithoutAmounts(t *testing.T) {
 	if check.Usable || !check.OverLimit || len(check.Periods) != 4 || check.Periods[1].HasLimit || !check.Periods[2].Exhausted {
 		t.Fatalf("quota check without amounts = %+v", check)
 	}
+
+	percentOnly := parseBudget([]byte(`{
+		"windows": [
+			{"name":"month","counts_for":"user","usage_percentage":0.5,"resets_at":"2027-01-22T00:00:00Z"},
+			{"name":"week","counts_for":"user","usage_percentage":0.2,"resets_at":"2026-12-31T00:00:00Z"}
+		]
+	}`), "chat", "PRO", false, now)
+	if !percentOnly.Available || keyQuotaHasLimit(percentOnly) || percentOnly.UsedPercent != 0.5 || percentOnly.ResetAt != "2027-01-22T00:00:00Z" || len(percentOnly.Windows) != 1 {
+		t.Fatalf("percent-only month window = %+v", percentOnly)
+	}
+	if week := percentOnly.Windows[0]; week.Name != "week" || week.HasLimit || week.UsedPercent != 0.2 || week.ResetAt != "2026-12-31T00:00:00Z" {
+		t.Fatalf("percent-only week window = %+v", week)
+	}
+	percentCheck := evaluateQuotaCheck(apiKey{ID: "two", Source: "chat", Quotas: &keyQuotas{Vibe: percentOnly}})
+	if !percentCheck.Usable || percentCheck.OverLimit || len(percentCheck.Periods) != 2 || percentCheck.Periods[0].HasLimit || percentCheck.Periods[1].HasLimit {
+		t.Fatalf("percent-only quota check = %+v", percentCheck)
+	}
+
+	topLevelPercent := parseBudget([]byte(`{"usage_percentage":2.5,"reset_at":"2027-01-22T00:00:00Z"}`), "chat", "PRO", false, now)
+	if !topLevelPercent.Available || keyQuotaHasLimit(topLevelPercent) || topLevelPercent.UsedPercent != 2.5 || topLevelPercent.ResetAt != "2027-01-22T00:00:00Z" {
+		t.Fatalf("top-level percent-only quota = %+v", topLevelPercent)
+	}
 }
 
 func TestBatchQuotaRefreshParallelAndCache(t *testing.T) {
