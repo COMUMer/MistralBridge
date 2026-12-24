@@ -419,6 +419,7 @@
     "{0} 已用 {1}%": "{0} used {1}%",
     "{0} 额度已超限：{1}": "{0} quota exceeded: {1}",
     "；已开启按量付费，超限后可能继续计费": "; pay-as-you-go is enabled, so over-limit usage may still be billed",
+    "{0}已用 {1}%": "{0} used {1}%",
     "{0}剩余 {1} {2}": "{0} remaining {1} {2}",
     "{0} 额度可用：{1}": "{0} quota is available: {1}",
     "重置 {0}": "Resets {0}",

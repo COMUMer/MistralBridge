@@ -125,7 +125,7 @@ func TestNativeQuotaIncludesWeeklyBuckets(t *testing.T) {
 	key := apiKey{Channel: "vibe", Source: "chat", Quotas: &keyQuotas{
 		Vibe: keyQuota{
 			Kind: "chat", Available: true, Limit: 200, Used: 50, Remaining: 150, UsedPercent: 25, Currency: "EUR", ResetAt: "2027-01-01T00:00:00Z", UpdatedAt: now,
-			Windows: []keyQuotaWindow{{Name: "week", CountsFor: "user", Limit: 100, Used: 40, Remaining: 60, UsedPercent: 40, ResetAt: "2026-12-28T00:00:00Z"}},
+			Windows: []keyQuotaWindow{{Name: "week", CountsFor: "user", HasLimit: true, Limit: 100, Used: 40, Remaining: 60, UsedPercent: 40, ResetAt: "2026-12-28T00:00:00Z"}},
 		},
 		Studio: keyQuota{Kind: "api", Available: true, Limit: 20, Remaining: 10, UsedPercent: 50, Currency: "EUR", UpdatedAt: now},
 	}}

@@ -58,6 +58,36 @@ func TestParseBudgetLimitsAndWindows(t *testing.T) {
 	}
 }
 
+func TestParseBudgetWindowsWithoutAmounts(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	quota := parseBudget([]byte(`{
+		"initial_budget": 300,
+		"usage_percentage": 10,
+		"currency": "USD",
+		"reset_at": "2027-01-22T00:00:00Z",
+		"windows": [
+			{"name":"week","counts_for":"user","usage_percentage":40,"resets_at":"2026-12-28T00:00:00Z"},
+			{"name":"5h","counts_for":"user","usage_percentage":100,"resets_at":"2026-12-24T20:00:00Z"},
+			{"name":"day","counts_for":"user","usage_percentage":5}
+		]
+	}`), "chat", "PRO", false, now)
+	if !quota.Available || len(quota.Windows) != 3 {
+		t.Fatalf("windows without amounts = %+v", quota)
+	}
+	week := quota.Windows[0]
+	if week.Name != "week" || week.HasLimit || week.Limit != 0 || week.UsedPercent != 40 || week.ResetAt != "2026-12-28T00:00:00Z" {
+		t.Fatalf("weekly window without amount = %+v", week)
+	}
+	if quota.Windows[1].Name != "5h" || quota.Windows[1].HasLimit || !quotaPeriodExhausted(quota.Windows[1].HasLimit, quota.Windows[1].Remaining, quota.Windows[1].UsedPercent) {
+		t.Fatalf("5h window without amount = %+v", quota.Windows[1])
+	}
+	key := apiKey{ID: "one", Source: "chat", Quotas: &keyQuotas{Vibe: quota}}
+	check := evaluateQuotaCheck(key)
+	if check.Usable || !check.OverLimit || len(check.Periods) != 4 || check.Periods[1].HasLimit || !check.Periods[2].Exhausted {
+		t.Fatalf("quota check without amounts = %+v", check)
+	}
+}
+
 func TestBatchQuotaRefreshParallelAndCache(t *testing.T) {
 	isolatedState(t)
 	const count = 16

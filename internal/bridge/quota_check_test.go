@@ -12,7 +12,7 @@ func TestEvaluateQuotaCheck(t *testing.T) {
 	quota := keyQuota{
 		Kind: "chat", Available: true, Limit: 200, Used: 50, Remaining: 150, UsedPercent: 25, Currency: "EUR",
 		ResetAt: "2027-01-01T00:00:00Z", PayAsYouGo: true,
-		Windows: []keyQuotaWindow{{Name: "week", Limit: 100, Used: 40, Remaining: 60, UsedPercent: 40, ResetAt: "2026-12-28T00:00:00Z"}},
+		Windows: []keyQuotaWindow{{Name: "week", HasLimit: true, Limit: 100, Used: 40, Remaining: 60, UsedPercent: 40, ResetAt: "2026-12-28T00:00:00Z"}},
 	}
 	key := apiKey{ID: "one", Source: "chat", Quotas: &keyQuotas{
 		Vibe:   quota,
@@ -77,9 +77,9 @@ func TestQuotaCheckEndpoint(t *testing.T) {
 		switch {
 		case strings.HasSuffix(request.URL, "/billing/budget"):
 			if exhausted.Load() {
-				body = `{"vibe_budget":{"initial_budget":200,"usage_percentage":100,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z","windows":[{"name":"week","counts_for":"user","amount":100,"used":100,"usage_percentage":100,"resets_at":"2026-12-28T00:00:00Z"}]},"api_budget":{"initial_budget":20,"usage_percentage":50}}`
+				body = `{"vibe_budget":{"initial_budget":200,"usage_percentage":100,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z","windows":[{"name":"week","counts_for":"user","usage_percentage":100,"resets_at":"2026-12-28T00:00:00Z"}]},"api_budget":{"initial_budget":20,"usage_percentage":50}}`
 			} else {
-				body = `{"vibe_budget":{"initial_budget":200,"usage_percentage":25,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z","windows":[{"name":"week","counts_for":"user","amount":100,"used":40,"usage_percentage":40,"resets_at":"2026-12-28T00:00:00Z"}]},"api_budget":{"initial_budget":20,"usage_percentage":50}}`
+				body = `{"vibe_budget":{"initial_budget":200,"usage_percentage":25,"currency":"EUR","reset_at":"2027-01-01T00:00:00Z","windows":[{"name":"week","counts_for":"user","usage_percentage":40,"resets_at":"2026-12-28T00:00:00Z"}]},"api_budget":{"initial_budget":20,"usage_percentage":50}}`
 			}
 		case strings.HasSuffix(request.URL, "/billing/subscription"):
 			body = `{"plan_name":"PRO","vibe_payg_enabled":true}`
@@ -100,10 +100,10 @@ func TestQuotaCheckEndpoint(t *testing.T) {
 	}
 
 	result, key, status := check()
-	if status != http.StatusOK || !result.Usable || result.OverLimit || len(result.Periods) != 2 || calls.Load() != 3 {
+	if status != http.StatusOK || !result.Usable || result.OverLimit || len(result.Periods) != 2 || result.Periods[1].HasLimit || calls.Load() != 3 {
 		t.Fatalf("usable endpoint result=%+v key=%+v status=%d calls=%d", result, key, status, calls.Load())
 	}
-	if key.Quotas == nil || len(key.Quotas.Vibe.Windows) != 1 || key.Quotas.Vibe.PayAsYouGo != true {
+	if key.Quotas == nil || len(key.Quotas.Vibe.Windows) != 1 || key.Quotas.Vibe.Windows[0].HasLimit || key.Quotas.Vibe.PayAsYouGo != true {
 		t.Fatalf("refreshed key quota = %+v", key.Quotas)
 	}
 

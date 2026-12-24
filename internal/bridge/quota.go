@@ -20,6 +20,7 @@ const (
 type keyQuotaWindow struct {
 	Name        string  `json:"name"`
 	CountsFor   string  `json:"counts_for,omitempty"`
+	HasLimit    bool    `json:"has_limit,omitempty"`
 	Limit       float64 `json:"limit"`
 	Used        float64 `json:"used"`
 	Remaining   float64 `json:"remaining"`
@@ -121,6 +122,7 @@ func refreshQuota(body []byte, callbackID string) ([]byte, error) {
 
 type quotaPeriodCheck struct {
 	Name        string  `json:"name"`
+	HasLimit    bool    `json:"has_limit,omitempty"`
 	Limit       float64 `json:"limit"`
 	Used        float64 `json:"used"`
 	Remaining   float64 `json:"remaining"`
@@ -141,8 +143,8 @@ type quotaCheckResult struct {
 	Periods    []quotaPeriodCheck `json:"periods"`
 }
 
-func quotaPeriodExhausted(remaining, usedPercent float64) bool {
-	return remaining <= 0 || usedPercent >= 100
+func quotaPeriodExhausted(hasLimit bool, remaining, usedPercent float64) bool {
+	return usedPercent >= 100 || (hasLimit && remaining <= 0)
 }
 
 func evaluateQuotaCheck(key apiKey) quotaCheckResult {
@@ -174,15 +176,15 @@ func evaluateQuotaCheck(key apiKey) quotaCheckResult {
 	result.Available = true
 	periods := make([]quotaPeriodCheck, 0, 1+len(quota.Windows))
 	periods = append(periods, quotaPeriodCheck{
-		Name: "month", Limit: quota.Limit, Used: quota.Used, Remaining: quota.Remaining,
+		Name: "month", HasLimit: true, Limit: quota.Limit, Used: quota.Used, Remaining: quota.Remaining,
 		UsedPercent: quota.UsedPercent, ResetAt: quota.ResetAt,
-		Exhausted: quotaPeriodExhausted(quota.Remaining, quota.UsedPercent),
+		Exhausted: quotaPeriodExhausted(true, quota.Remaining, quota.UsedPercent),
 	})
 	for _, window := range quota.Windows {
 		periods = append(periods, quotaPeriodCheck{
-			Name: window.Name, Limit: window.Limit, Used: window.Used, Remaining: window.Remaining,
+			Name: window.Name, HasLimit: window.HasLimit, Limit: window.Limit, Used: window.Used, Remaining: window.Remaining,
 			UsedPercent: window.UsedPercent, ResetAt: window.ResetAt,
-			Exhausted: quotaPeriodExhausted(window.Remaining, window.UsedPercent),
+			Exhausted: quotaPeriodExhausted(window.HasLimit, window.Remaining, window.UsedPercent),
 		})
 	}
 	result.Periods = periods
@@ -500,26 +502,40 @@ func parseBudget(raw json.RawMessage, kind, plan string, payg bool, now time.Tim
 			}
 			continue
 		}
-		if win.Amount == nil || win.UsagePercentage == nil || *win.Amount < 0 {
+		if win.Amount != nil && *win.Amount < 0 {
 			continue
 		}
-		usedPercent := max(0, *win.UsagePercentage)
-		used := *win.Amount * usedPercent / 100
-		if win.Used != nil {
-			used = max(0, *win.Used)
+		hasLimit := win.Amount != nil
+		var usedPercent float64
+		if win.UsagePercentage != nil {
+			usedPercent = max(0, *win.UsagePercentage)
+		} else if hasLimit && *win.Amount > 0 && win.Used != nil {
+			usedPercent = max(0, *win.Used / *win.Amount * 100)
+		} else {
+			continue
+		}
+		var limit, used, remaining float64
+		if hasLimit {
+			limit = *win.Amount
+			used = limit * usedPercent / 100
+			if win.Used != nil {
+				used = max(0, *win.Used)
+			}
+			remaining = max(0, limit-used)
 		}
 		window := keyQuotaWindow{
 			Name:        name,
 			CountsFor:   strings.TrimSpace(win.CountsFor),
-			Limit:       *win.Amount,
+			HasLimit:    hasLimit,
+			Limit:       limit,
 			Used:        used,
-			Remaining:   max(0, *win.Amount-used),
+			Remaining:   remaining,
 			UsedPercent: usedPercent,
 			ResetAt:     win.ResetsAt,
 		}
 		score := windowPreference(window.CountsFor)
 		if index, exists := indexes[name]; exists {
-			if score > scores[name] {
+			if score > scores[name] || (score == scores[name] && !windows[index].HasLimit && window.HasLimit) {
 				windows[index] = window
 				scores[name] = score
 			}

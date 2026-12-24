@@ -609,10 +609,18 @@
     const limit = Number(window.limit || 0);
     const remaining = Number(window.remaining || 0);
     const usedPercent = Number(window.used_percent || 0);
+    const hasLimit = window.has_limit === true || limit > 0;
+    const percentText = `${usedPercent.toFixed(1)}%`;
+    if (!hasLimit) {
+      return `<div class="quota-window">
+        <div class="quota-window-head"><span>${escapeHTML(quotaWindowLabel(window.name))}</span><span class="quota-window-value">${escapeHTML(percentText)}</span></div>
+        <div class="sub">${escapeHTML(t("重置 {0}", quotaDateText(window.reset_at)))}</div>
+      </div>`;
+    }
     const usage = t("已用 {0} / {1} {2} · {3}%", used.toFixed(2), limit.toFixed(2), currency, usedPercent.toFixed(1));
     return `<div class="quota-window" title="${escapeHTML(usage)}">
       <div class="quota-window-head"><span>${escapeHTML(quotaWindowLabel(window.name))}</span><span class="quota-window-value">${escapeHTML(`${remaining.toFixed(2)} ${currency}`)}</span></div>
-      <div class="sub">${escapeHTML(t("{0} · 重置 {1}", `${usedPercent.toFixed(1)}%`, quotaDateText(window.reset_at)))}</div>
+      <div class="sub">${escapeHTML(t("{0} · 重置 {1}", percentText, quotaDateText(window.reset_at)))}</div>
     </div>`;
   }
   function quotaCheckMessage(check) {
@@ -627,7 +635,9 @@
       if (check.pay_as_you_go) message += t("；已开启按量付费，超限后可能继续计费");
       return message;
     }
-    const remaining = periods.map(period => t("{0}剩余 {1} {2}", quotaPeriodName(period.name), Number(period.remaining || 0).toFixed(2), currency)).join(" · ");
+    const remaining = periods.map(period => period.has_limit
+      ? t("{0}剩余 {1} {2}", quotaPeriodName(period.name), Number(period.remaining || 0).toFixed(2), currency)
+      : t("{0}已用 {1}%", quotaPeriodName(period.name), Number(period.used_percent || 0).toFixed(1))).join(" · ");
     return t("{0} 额度可用：{1}", poolName, remaining);
   }
   function activeKeyChannel(key) {

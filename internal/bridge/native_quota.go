@@ -94,7 +94,10 @@ func fetchNativeQuota(raw []byte) ([]byte, error) {
 	return okEnvelope(result)
 }
 
-func quotaFraction(limit, remaining float64) float64 {
+func quotaFraction(limit, remaining, usedPercent float64, hasLimit bool) float64 {
+	if !hasLimit {
+		return min(1, max(0, 1-usedPercent/100))
+	}
 	if limit <= 0 {
 		return 0
 	}
@@ -131,9 +134,14 @@ func nativeQuotaBuckets(q keyQuota, note string) []nativeQuotaBucket {
 	if !q.UpdatedAt.IsZero() {
 		timestamp = q.UpdatedAt.UTC().Format(time.RFC3339)
 	}
-	describe := func(label string, limit, used, remaining, percent float64, monthly bool) string {
+	describe := func(label string, limit, used, remaining, percent float64, hasLimit, monthly bool) string {
 		unit := strings.ToUpper(strings.TrimSpace(q.Currency))
-		description := fmt.Sprintf("%s：剩余 %.2f / %.2f %s；已用 %.2f %s（%.1f%%）", label, remaining, limit, unit, used, unit, percent)
+		var description string
+		if hasLimit {
+			description = fmt.Sprintf("%s：剩余 %.2f / %.2f %s；已用 %.2f %s（%.1f%%）", label, remaining, limit, unit, used, unit, percent)
+		} else {
+			description = fmt.Sprintf("%s：已用 %.1f%%", label, percent)
+		}
 		if q.PayAsYouGo {
 			description += "；按量付费已开启"
 		} else {
@@ -153,17 +161,17 @@ func nativeQuotaBuckets(q keyQuota, note string) []nativeQuotaBucket {
 	if q.Available {
 		buckets = append(buckets, nativeQuotaBucket{
 			Window:            "monthly",
-			RemainingFraction: quotaFraction(q.Limit, q.Remaining),
+			RemainingFraction: quotaFraction(q.Limit, q.Remaining, q.UsedPercent, true),
 			ResetTime:         q.ResetAt,
-			Description:       describe("月度", q.Limit, q.Used, q.Remaining, q.UsedPercent, true),
+			Description:       describe("月度", q.Limit, q.Used, q.Remaining, q.UsedPercent, true, true),
 		})
 	}
 	for _, window := range q.Windows {
 		buckets = append(buckets, nativeQuotaBucket{
 			Window:            nativeQuotaWindowCode(window.Name),
-			RemainingFraction: quotaFraction(window.Limit, window.Remaining),
+			RemainingFraction: quotaFraction(window.Limit, window.Remaining, window.UsedPercent, window.HasLimit),
 			ResetTime:         window.ResetAt,
-			Description:       describe(nativeQuotaWindowLabel(window.Name), window.Limit, window.Used, window.Remaining, window.UsedPercent, false),
+			Description:       describe(nativeQuotaWindowLabel(window.Name), window.Limit, window.Used, window.Remaining, window.UsedPercent, window.HasLimit, false),
 		})
 	}
 	return buckets
