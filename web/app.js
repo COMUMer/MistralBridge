@@ -26,6 +26,7 @@
   let debugExchange;
   let debugPane = "original_request";
   let requestEditBusy = false;
+  let dsmlRepairDirty = false;
   let previewResultText = "";
   let previewResultMode = "tree";
   let previewInputRevision = 0;
@@ -169,7 +170,10 @@
     snapshot.request_edit ||= { builtin_enabled: true, auto_drop_incompatible: true, rules: [] };
     snapshot.request_edit.auto_drop_incompatible ??= true;
     snapshot.request_edit.rules ||= [];
+    snapshot.dsml_repair ||= { enabled: false, models: [] };
+    snapshot.dsml_repair.models ||= [];
     renderRequestEdit();
+    renderDSMLRepair();
     renderProxy();
     $("debugModeToggle").setAttribute("aria-checked", String(snapshot.debug_mode));
     renderKeys(); renderModels();
@@ -214,10 +218,9 @@
     $("proxyError").textContent = "";
     try {
       const result = await api("/proxy", jsonOptions("PATCH", { proxy_url: proxyUrl }));
-      snapshot.proxy_url = result.proxy_url || "";
+      applyState(result);
       $("proxyUrl").value = snapshot.proxy_url;
       delete $("proxyUrl").dataset.dirty;
-      await loadState();
       notify(() => snapshot.proxy_url ? t("默认代理已保存，将应用于未配置独立代理的凭证") : t("已恢复沿用 CPA 的代理配置"));
     } catch (error) { setError($("proxyError"), error.message); }
     finally {
@@ -243,6 +246,28 @@
         <td><div class="actions"><button class="btn small" type="button" data-rule-edit="${escapeHTML(rule.id)}">${t("编辑")}</button><button class="btn small btn-danger" type="button" data-rule-delete="${escapeHTML(rule.id)}">${t("删除")}</button></div></td></tr>`;
     }).join("") : `<tr><td colspan="6" class="empty"><strong>${t("还没有自定义规则")}</strong>${t("添加规则，设置、复制、移动或删除请求字段")}</td></tr>`;
     if (requestEditBusy) $("page-request-edit").querySelectorAll("button").forEach(button => { button.disabled = true; });
+  }
+  function renderDSMLRepair() {
+    const config = snapshot.dsml_repair || { enabled: false, models: [] };
+    const toggle = $("dsmlRepairToggle");
+    if (!dsmlRepairDirty) {
+      toggle.setAttribute("aria-checked", String(Boolean(config.enabled)));
+      if (document.activeElement !== $("dsmlRepairModels")) {
+        $("dsmlRepairModels").value = (config.models || []).join("\n");
+      }
+    }
+    toggle.querySelector("span:last-child").textContent = toggle.getAttribute("aria-checked") === "true" ? t("已启用") : t("已关闭");
+  }
+  async function saveDSMLRepair() {
+    $("dsmlRepairError").textContent = "";
+    const models = $("dsmlRepairModels").value.split(/[\n,]+/).map(value => value.trim()).filter(Boolean);
+    const enabled = $("dsmlRepairToggle").getAttribute("aria-checked") === "true";
+    try {
+      snapshot.dsml_repair = await api("/dsml-repair", jsonOptions("PATCH", { enabled, models }));
+      dsmlRepairDirty = false;
+      renderDSMLRepair();
+      notify("DSML 修复设置已保存，新请求立即生效");
+    } catch (error) { setError($("dsmlRepairError"), error.message); }
   }
   async function saveRequestEdit(change) {
     if (requestEditBusy) throw new Error("正在保存请求编辑配置，请稍后再试");
@@ -827,6 +852,7 @@
     $("disableSelected").disabled = selectedModels.size === 0;
   }
   async function publishModels() {
+    if (snapshot.models_revision === snapshot.published_revision) return;
     if (publishing) return;
     publishing = true;
     $("publishNotice").classList.remove("hidden"); setText($("publishText"), "正在同步模型到 CPA…"); $("retryPublish").disabled = true;
@@ -847,7 +873,7 @@
     finally { publishing = false; $("retryPublish").disabled = false; }
   }
   async function modelMutation(path, options) {
-    await api(path, options); await loadState(); await publishModels();
+    applyState(await api(path, options)); await publishModels();
   }
   function openMapping(model = null) {
     $("modelForm").reset(); $("mappingId").value = model?.id || "";
@@ -890,6 +916,15 @@
   $("resetProxy").addEventListener("click", () => saveProxy(""));
   $("builtinMappingsToggle").addEventListener("click", event => busy(event.currentTarget, () => saveRequestEdit({ builtin_enabled: !snapshot.request_edit.builtin_enabled })));
   $("autoDropToggle").addEventListener("click", event => busy(event.currentTarget, () => saveRequestEdit({ auto_drop_incompatible: !snapshot.request_edit.auto_drop_incompatible })));
+  $("dsmlRepairToggle").addEventListener("click", event => {
+    const toggle = event.currentTarget;
+    toggle.setAttribute("aria-checked", String(toggle.getAttribute("aria-checked") !== "true"));
+    toggle.querySelector("span:last-child").textContent = toggle.getAttribute("aria-checked") === "true" ? t("已启用") : t("已关闭");
+    dsmlRepairDirty = true;
+    $("dsmlRepairError").textContent = "";
+  });
+  $("dsmlRepairModels").addEventListener("input", () => { dsmlRepairDirty = true; $("dsmlRepairError").textContent = ""; });
+  $("saveDSMLRepair").addEventListener("click", event => busy(event.currentTarget, saveDSMLRepair));
   $("addRequestRule").addEventListener("click", () => openRequestRule());
   ["requestRuleAction", "requestRuleSource", "requestRuleTarget"].forEach(id => $(id).addEventListener("change", updateRequestRuleFields));
   $("requestRuleForm").addEventListener("submit", async event => {
@@ -989,9 +1024,13 @@
     model.image_pruning = pruning;
     await busy(form.querySelector('[type="submit"]'), async () => {
       $("modelError").textContent = "";
-      try { await api("/models", jsonOptions("POST", model)); }
+      let response;
+      try { response = await api("/models", jsonOptions("POST", model)); }
       catch (error) { setError($("modelError"), error.message); return; }
-      $("modelDialog").close(); invalidatePreviewResult(); await loadState(); await publishModels();
+      applyState(response);
+      $("modelDialog").close(); invalidatePreviewResult();
+      if (snapshot.models_revision === snapshot.published_revision) notify("模型映射已保存");
+      else await publishModels();
     });
   });
   $("addKey").addEventListener("click", () => openKey());
@@ -1032,7 +1071,8 @@
   $("syncModels").addEventListener("click", event => busy(event.currentTarget, async () => {
     const key = [...snapshot.keys].filter(item => item.enabled).sort((a, b) => (b.priority || 0) - (a.priority || 0))[0];
     if (!key) { showView("keys"); openKey(); return; }
-    await api("/models/sync", jsonOptions("POST", { key_id: key.id })); await loadState();
+    const response = await api("/models/sync", jsonOptions("POST", { key_id: key.id }));
+    applyState(response);
     notify(() => t("已拉取 {0} 个上游模型", snapshot.catalog.length));
   }));
   $("selectModels").addEventListener("change", event => {
@@ -1185,7 +1225,7 @@
   });
   BridgeI18n.start(() => {
     if (snapshot.request_edit) {
-      renderRequestEdit(); renderProxy(); renderKeys(); renderModels(); renderMappingKeys();
+      renderRequestEdit(); renderDSMLRepair(); renderProxy(); renderKeys(); renderModels(); renderMappingKeys();
     }
     if (lastUsage) renderUsage(lastUsage);
     if (lastLogs) {

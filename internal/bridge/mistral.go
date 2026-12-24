@@ -167,7 +167,8 @@ func performCompletionStream(ctx context.Context, req rpcExecutorRequest, trace 
 		return nil, &statusError{Status: 502, Message: "Mistral stream was not opened"}
 	}
 	handedOff = true
-	go relayStream(req, stream, trace, prepared.reservation)
+	repair := newDSMLStreamRepair(settings.DSMLRepair, prepared.model.UpstreamModel, prepared.body)
+	go relayStream(req, stream, trace, repair, prepared.reservation)
 	return http.Header{"content-type": []string{"text/event-stream"}}, nil
 }
 
@@ -195,7 +196,7 @@ func readStreamErrorBody(req rpcExecutorRequest, stream upstreamStreamResponse, 
 	}
 }
 
-func relayStream(req rpcExecutorRequest, stream upstreamStreamResponse, trace *requestTrace, reservations ...*tokenReservation) {
+func relayStream(req rpcExecutorRequest, stream upstreamStreamResponse, trace *requestTrace, repair *dsmlStreamRepair, reservations ...*tokenReservation) {
 	var streamErr error
 	var usage map[string]int
 	defer func() {
@@ -207,6 +208,25 @@ func relayStream(req rpcExecutorRequest, stream upstreamStreamResponse, trace *r
 	defer stream.close(req.HostCallbackID)
 	defer hostCall("host.stream.close", map[string]any{"stream_id": req.StreamID})
 	var pending []byte
+	emitFrames := func(frames [][]byte) bool {
+		for _, processed := range frames {
+			if len(processed) == 0 {
+				continue
+			}
+			trace.observe(processed)
+			if _, errEmit := hostCall("host.stream.emit", map[string]any{"stream_id": req.StreamID, "payload": processed}); errEmit != nil {
+				streamErr = &statusError{499, "客户端已断开连接"}
+				if !trace.capturesDebug() {
+					return false
+				}
+				if err := drainUpstreamStream(req, stream, trace); err != nil {
+					trace.captureResponseError(err)
+				}
+				return false
+			}
+		}
+		return true
+	}
 	for {
 		chunk, err := stream.read(req.HostCallbackID)
 		if err != nil {
@@ -233,7 +253,7 @@ func relayStream(req rpcExecutorRequest, stream upstreamStreamResponse, trace *r
 			if lineUsage := parseSSEUsage(line); lineUsage != nil {
 				usage = lineUsage
 			}
-			processed, errLine := normalizeSSELine(line)
+			frames, errLine := normalizeSSELineWithRepair(line, repair)
 			if errLine != nil {
 				streamErr = &statusError{502, "Mistral 流式响应中断"}
 				trace.captureResponseError(errLine)
@@ -245,18 +265,8 @@ func relayStream(req rpcExecutorRequest, stream upstreamStreamResponse, trace *r
 				}
 				return
 			}
-			if len(processed) > 0 {
-				trace.observe(processed)
-				if _, errEmit := hostCall("host.stream.emit", map[string]any{"stream_id": req.StreamID, "payload": processed}); errEmit != nil {
-					streamErr = &statusError{499, "客户端已断开连接"}
-					if !trace.capturesDebug() {
-						return
-					}
-					if err := drainUpstreamStream(req, stream, trace); err != nil {
-						trace.captureResponseError(err)
-					}
-					return
-				}
+			if !emitFrames(frames) {
+				return
 			}
 		}
 		if chunk.Done {
@@ -265,15 +275,20 @@ func relayStream(req rpcExecutorRequest, stream upstreamStreamResponse, trace *r
 				if lineUsage := parseSSEUsage(pending); lineUsage != nil {
 					usage = lineUsage
 				}
-				processed, errLine := normalizeSSELine(pending)
-				if errLine == nil && len(processed) > 0 {
-					trace.observe(processed)
-					if _, err := hostCall("host.stream.emit", map[string]any{"stream_id": req.StreamID, "payload": processed}); err != nil {
-						streamErr = &statusError{499, "客户端已断开连接"}
+				frames, errLine := normalizeSSELineWithRepair(pending, repair)
+				if errLine == nil {
+					if !emitFrames(frames) {
+						return
 					}
-				} else if errLine != nil {
+				} else {
 					streamErr = &statusError{502, "Mistral 流式响应中断"}
 					trace.captureResponseError(errLine)
+					return
+				}
+			}
+			if repair != nil {
+				if !emitFrames(repair.FinishAll()) {
+					return
 				}
 			}
 			return

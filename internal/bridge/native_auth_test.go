@@ -309,6 +309,239 @@ func TestNativeSyncAfterMutationTouchesOnlyChangedKeys(t *testing.T) {
 	}
 }
 
+func TestNativeSyncReadsReferenceDirectoryDirectly(t *testing.T) {
+	isolatedState(t)
+	nativeAuthEnabled.Store(true)
+	t.Cleanup(func() { nativeAuthEnabled.Store(false); nativeAuthRoot.Store("") })
+	dir := t.TempDir()
+	nativeAuthRoot.Store(dir)
+	state.Keys = []apiKey{
+		{ID: "one", Label: "One", Secret: "private-one", Enabled: true},
+		{ID: "two", Label: "Two", Secret: "private-two", Enabled: true},
+	}
+	state.Models = []modelMapping{{ClientModel: "shared", UpstreamModel: "upstream", Enabled: true}}
+	counts := map[string]int{}
+	hostCall = func(method string, payload any) (json.RawMessage, error) {
+		counts[method]++
+		if method != "host.auth.save" {
+			t.Fatalf("unexpected host call %s", method)
+			return nil, nil
+		}
+		encoded, _ := json.Marshal(payload)
+		var input struct {
+			Name string          `json:"name"`
+			JSON json.RawMessage `json:"json"`
+		}
+		if err := json.Unmarshal(encoded, &input); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, input.Name)
+		if err := os.WriteFile(path, input.JSON, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return json.Marshal(map[string]string{"path": path})
+	}
+	reset := func() { counts = map[string]int{} }
+
+	// First sync creates both reference files; subsequent unchanged syncs must
+	// not issue host.auth.list/get or rewrite existing files.
+	if err := syncNativeAuths(nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if counts["host.auth.save"] != 2 {
+		t.Fatalf("initial sync saves = %d, want 2", counts["host.auth.save"])
+	}
+	reset()
+	if err := syncNativeAuths(nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(counts) != 0 {
+		t.Fatalf("unchanged sync made host calls: %+v", counts)
+	}
+
+	// Toggling one key updates only that reference file.
+	reset()
+	response := managementCall(t, "PATCH", "/keys/toggle", `{"id":"one","enabled":false}`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatal(string(response.Body))
+	}
+	if counts["host.auth.save"] != 1 {
+		t.Fatalf("toggle host calls = %+v, want one save", counts)
+	}
+
+	// Deleting a key still disables and removes its stale reference file.
+	reset()
+	response = managementCall(t, "DELETE", "/keys/delete", `{"id":"two"}`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatal(string(response.Body))
+	}
+	if counts["host.auth.save"] != 1 {
+		t.Fatalf("delete host calls = %+v, want one stale disable save", counts)
+	}
+	if _, err := os.Stat(filepath.Join(dir, nativeAuthFile("two"))); !os.IsNotExist(err) {
+		t.Fatalf("stale reference file still present: %v", err)
+	}
+}
+
+func TestNativeReferenceFallbackWhenRootMissing(t *testing.T) {
+	isolatedState(t)
+	nativeAuthEnabled.Store(true)
+	t.Cleanup(func() { nativeAuthEnabled.Store(false); nativeAuthRoot.Store("") })
+	nativeAuthRoot.Store(filepath.Join(t.TempDir(), "missing"))
+	state.Keys = []apiKey{{ID: "one", Label: "One", Secret: "secret", Enabled: true}}
+	state.Models = []modelMapping{}
+	name := nativeAuthFile("one")
+	doc := map[string]any{
+		"type": pluginID, "bridge_managed": true, "bridge_key_id": "one",
+		"label": "One", "priority": 0, "disabled": false,
+		"bridge_models_revision": nativeModelRevision(state.Models),
+	}
+	calls := map[string]int{}
+	hostCall = func(method string, payload any) (json.RawMessage, error) {
+		calls[method]++
+		switch method {
+		case "host.auth.list":
+			return json.Marshal(map[string]any{"files": []map[string]string{{"name": name, "auth_index": "idx"}}})
+		case "host.auth.get":
+			return json.Marshal(map[string]any{"json": doc})
+		default:
+			t.Fatalf("unexpected host call %s", method)
+			return nil, nil
+		}
+	}
+	if err := syncNativeAuths(nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if calls["host.auth.list"] != 1 || calls["host.auth.get"] != 1 || calls["host.auth.save"] != 0 {
+		t.Fatalf("missing root fallback calls = %+v", calls)
+	}
+}
+
+func TestNativeSyncPreservesHostPolicyInDirectMode(t *testing.T) {
+	isolatedState(t)
+	nativeAuthEnabled.Store(true)
+	t.Cleanup(func() { nativeAuthEnabled.Store(false); nativeAuthRoot.Store("") })
+	dir := t.TempDir()
+	nativeAuthRoot.Store(dir)
+	state.Keys = []apiKey{{ID: "one", Label: "Old", Secret: "secret", Priority: 7, Enabled: true}}
+	state.Models = []modelMapping{}
+	name := nativeAuthFile("one")
+	doc := map[string]any{
+		"type": pluginID, "bridge_managed": true, "bridge_key_id": "one",
+		"label": "Old", "priority": 7, "disabled": false,
+		"weight": 5, "disable_cooling": true, "excluded_models": []any{"excluded"},
+		"proxy_url": "http://127.0.0.1:9999", "unknown_option": "keep",
+		"bridge_models_revision": nativeModelRevision(state.Models),
+	}
+	raw, _ := json.Marshal(doc)
+	if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := currentState()
+	state.Keys[0].Label = "Renamed"
+	var saved map[string]any
+	hostCall = func(method string, payload any) (json.RawMessage, error) {
+		if method != "host.auth.save" {
+			t.Fatalf("unexpected host call %s", method)
+			return nil, nil
+		}
+		encoded, _ := json.Marshal(payload)
+		var input struct {
+			Name string          `json:"name"`
+			JSON json.RawMessage `json:"json"`
+		}
+		if err := json.Unmarshal(encoded, &input); err != nil {
+			t.Fatal(err)
+		}
+		if input.Name != name {
+			t.Fatalf("unexpected saved reference %q", input.Name)
+		}
+		if err := json.Unmarshal(input.JSON, &saved); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, input.JSON, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return json.Marshal(map[string]string{"path": path})
+	}
+	if err := syncNativeAuths(&before, false); err != nil {
+		t.Fatal(err)
+	}
+	if saved["label"] != "Renamed" {
+		t.Fatalf("label not updated: %+v", saved)
+	}
+	if saved["priority"] != float64(7) || saved["weight"] != float64(5) || saved["disable_cooling"] != true ||
+		saved["proxy_url"] != "http://127.0.0.1:9999" || saved["unknown_option"] != "keep" {
+		t.Fatalf("direct sync clobbered CPA-owned policy: %+v", saved)
+	}
+	excluded, _ := saved["excluded_models"].([]any)
+	if len(excluded) != 1 || excluded[0] != "excluded" {
+		t.Fatalf("excluded models lost: %+v", saved["excluded_models"])
+	}
+}
+
+func TestNativeSyncSkipsUpstreamOnlyModelEdits(t *testing.T) {
+	isolatedState(t)
+	nativeAuthEnabled.Store(true)
+	t.Cleanup(func() { nativeAuthEnabled.Store(false); nativeAuthRoot.Store("") })
+	dir := t.TempDir()
+	nativeAuthRoot.Store(dir)
+	state.Keys = []apiKey{
+		{ID: "one", Label: "One", Secret: "s1", Enabled: true},
+		{ID: "two", Label: "Two", Secret: "s2", Enabled: true},
+	}
+	state.Models = []modelMapping{{ID: "m1", ClientModel: "alias", UpstreamModel: "upstream", Enabled: true}}
+	counts := map[string]int{}
+	hostCall = func(method string, payload any) (json.RawMessage, error) {
+		counts[method]++
+		if method != "host.auth.save" {
+			t.Fatalf("unexpected host call %s", method)
+			return nil, nil
+		}
+		encoded, _ := json.Marshal(payload)
+		var input struct {
+			Name string          `json:"name"`
+			JSON json.RawMessage `json:"json"`
+		}
+		if err := json.Unmarshal(encoded, &input); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, input.Name)
+		if err := os.WriteFile(path, input.JSON, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return json.Marshal(map[string]string{"path": path})
+	}
+	if err := syncNativeAuths(nil, false); err != nil {
+		t.Fatal(err)
+	}
+	counts = map[string]int{}
+
+	// Routing and request-shaping edits do not alter CPA's model view, so no
+	// reference file should be rewritten.
+	before := currentState()
+	state.Models[0].UpstreamModel = "upstream-two"
+	state.Models[0].ThinkingMap = "high=medium"
+	state.Models[0].ImagePruning = &imagePruningConfig{Enabled: true, Limit: 5, Strategy: "batch", BatchSize: 1}
+	if err := syncNativeAuthsAfterMutation(&before); err != nil {
+		t.Fatal(err)
+	}
+	if len(counts) != 0 {
+		t.Fatalf("upstream-only edit made host calls: %+v", counts)
+	}
+
+	// Key binding changes alter per-auth availability and must be published.
+	before = currentState()
+	state.Models[0].KeyID = "one"
+	if err := syncNativeAuthsAfterMutation(&before); err != nil {
+		t.Fatal(err)
+	}
+	if counts["host.auth.save"] != 2 {
+		t.Fatalf("key binding change saves = %+v, want both reference files", counts)
+	}
+}
+
 func TestNativeBootstrapPreservesUnloadedPhysicalFile(t *testing.T) {
 	isolatedState(t)
 	nativeAuthEnabled.Store(true)

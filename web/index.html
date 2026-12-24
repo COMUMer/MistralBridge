@@ -16,6 +16,7 @@
 <button id="tab-keys" type="button" role="tab" data-view="keys" aria-controls="page-keys" aria-selected="false" tabindex="-1"><span class="nav-icon" aria-hidden="true">⚿</span>凭证管理</button>
 <button id="tab-models" type="button" role="tab" data-view="models" aria-controls="page-models" aria-selected="false" tabindex="-1"><span class="nav-icon" aria-hidden="true">⇄</span>模型映射</button>
 <button id="tab-request-edit" type="button" role="tab" data-view="request-edit" aria-controls="page-request-edit" aria-selected="false" tabindex="-1"><span class="nav-icon" aria-hidden="true">✎</span>请求编辑</button>
+<button id="tab-dsml-repair" type="button" role="tab" data-view="dsml-repair" aria-controls="page-dsml-repair" aria-selected="false" tabindex="-1"><span class="nav-icon" aria-hidden="true">✦</span>DSML 修复</button>
 <button id="tab-proxy" type="button" role="tab" data-view="proxy" aria-controls="page-proxy" aria-selected="false" tabindex="-1"><span class="nav-icon" aria-hidden="true">↗</span>代理设置</button>
 </nav>
 <div id="pageError" class="notice hidden" role="alert"></div>
@@ -131,6 +132,16 @@
 </div><p id="requestPreviewError" class="form-error" role="alert"></p><div class="preview-actions"><button class="btn" type="submit">预览编辑结果</button></div></form>
 <section id="requestPreviewResult" class="preview-result hidden" aria-label="请求编辑结果"><div class="json-result-heading"><strong>编辑结果</strong><div class="actions"><div class="segments"><button data-json-output-mode="tree" type="button" aria-pressed="true">折叠视图</button><button data-json-output-mode="text" type="button" aria-pressed="false">JSON 文本</button></div><button class="btn small" data-json-expand="result" type="button" aria-label="展开编辑结果全部字段">全部展开</button><button class="btn small" data-json-collapse="result" type="button" aria-label="折叠编辑结果全部字段">全部折叠</button><button class="btn small" id="copyPreviewResult" type="button">复制 JSON</button></div></div><div id="requestPreviewOutput" class="json-tree preview-output" tabindex="0" aria-label="请求编辑预览"></div><pre id="requestPreviewText" class="debug-output preview-output hidden" tabindex="0" aria-label="请求编辑预览 JSON 文本"></pre></section>
 </details>
+</section>
+<section id="page-dsml-repair" data-page="dsml-repair" role="tabpanel" aria-labelledby="tab-dsml-repair" hidden>
+<div class="panel edit-panel">
+<div class="edit-heading"><h2>DeepSeek DSML 工具调用修复</h2><button class="switch" id="dsmlRepairToggle" role="switch" aria-checked="false" type="button"><span class="switch-track"></span><span>已关闭</span></button></div>
+<p class="hint">仅作用于流式响应。默认关闭，只对列入白名单的 Mistral 托管 DeepSeek 模型生效。</p>
+<div class="field"><label for="dsmlRepairModels">目标上游模型</label><textarea id="dsmlRepairModels" rows="5" spellcheck="false" placeholder="deepseek-v4-1-flash-1017"></textarea><small>每行一个上游模型 ID，也可用逗号分隔。必须填写模型映射中的上游模型名，不使用客户端别名。</small></div>
+<p id="dsmlRepairError" class="form-error" role="alert"></p>
+<div class="actions"><button class="btn btn-primary" id="saveDSMLRepair" type="button">保存修复设置</button></div>
+<p class="hint">修复只处理流式响应中的 DSML 文本；原生 tool_calls 不会重写或重复；存在工具调用且原 finish_reason 为 stop 或空时归一为 tool_calls。usage、账号、额度、模型映射和请求转换不受影响。</p>
+</div>
 </section>
 <section id="page-proxy" data-page="proxy" role="tabpanel" aria-labelledby="tab-proxy" hidden>
 <div class="panel proxy-panel"><div class="proxy-heading"><h2>代理池</h2><button class="btn btn-primary" id="addPoolProxy" type="button">添加代理</button></div><p class="hint">在凭证编辑中绑定代理，同一个代理可供多个凭证使用。绑定会同步至 CPA；在 CPA 修改代理后会转为独立配置。</p><div id="proxyPoolList" class="proxy-pool-list"></div></div>

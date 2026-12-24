@@ -28,7 +28,7 @@ const (
 )
 
 // Release builds set this to the tag version with -ldflags -X.
-var pluginVersion = "0.5.9"
+var pluginVersion = "0.5.10"
 
 var pluginLogoURI = "data:image/png;base64," + base64.StdEncoding.EncodeToString(web.Logo)
 
@@ -112,6 +112,7 @@ type pluginState struct {
 	DebugMode   bool               `json:"debug_mode,omitempty"`
 	ProxyURL    string             `json:"proxy_url,omitempty"`
 	RequestEdit *requestEditConfig `json:"request_edit,omitempty"`
+	DSMLRepair  *dsmlRepairConfig  `json:"dsml_repair,omitempty"`
 	Logs        []RequestLog       `json:"-"`
 }
 
@@ -242,7 +243,9 @@ func staticModels(raw []byte) ([]byte, error) {
 	if request.Host.AuthDir != "" {
 		nativeAuthRoot.Store(request.Host.AuthDir)
 		nativeAuthEnabled.Store(true)
-		if err := syncNativeAuths(nil, true); err != nil {
+		// Registration only needs to publish changes; reference files that
+		// already match the current state are left untouched for CPA to reuse.
+		if err := syncNativeAuths(nil, false); err != nil {
 			return nil, err
 		}
 	}
@@ -333,6 +336,7 @@ func managementRoutes() []map[string]string {
 		{"PATCH", pluginRoutePrefix + "/proxies"},
 		{"DELETE", pluginRoutePrefix + "/proxies"},
 		{"PATCH", pluginRoutePrefix + "/request-edit"},
+		{"PATCH", pluginRoutePrefix + "/dsml-repair"},
 		{"POST", pluginRoutePrefix + "/request-edit/preview"},
 		{"GET", pluginRoutePrefix + "/request-edit/debug-records"},
 		{"GET", pluginRoutePrefix + "/request-edit/debug-record"},
@@ -398,6 +402,8 @@ func routeManagement(raw []byte) ([]byte, error) {
 		return updateProxy(req.Body)
 	case method == http.MethodPatch && path == "/request-edit":
 		return updateRequestEdit(req.Body)
+	case method == http.MethodPatch && path == "/dsml-repair":
+		return updateDSMLRepair(req.Body)
 	case method == http.MethodPost && path == "/request-edit/preview":
 		return previewRequestEdit(req.Body)
 	case method == http.MethodGet && path == "/request-edit/debug-records":
@@ -481,6 +487,7 @@ func mutateState(change func(*pluginState) error) error {
 	state.Models = append([]modelMapping(nil), state.Models...)
 	state.Catalog = append([]string(nil), state.Catalog...)
 	state.RequestEdit = cloneRequestEdit(state.RequestEdit)
+	state.DSMLRepair = cloneDSMLRepair(state.DSMLRepair)
 	if err := change(&state); err != nil {
 		state = before
 		stateMu.Unlock()
@@ -725,8 +732,39 @@ func syncModels(body []byte, callbackID string) ([]byte, error) {
 	return managementJSON(publicState())
 }
 
+// modelRevision identifies the model catalog CPA exposes to clients. Only the
+// client-facing names of enabled mappings are published, so changing upstream
+// routing, thinking maps, image pruning, key bindings or disabled mappings
+// must not make CPA refresh every credential.
 func modelRevision(models []modelMapping) string {
-	raw, _ := json.Marshal(models)
+	catalog := make([]string, 0, len(models))
+	for _, model := range models {
+		if model.Enabled {
+			catalog = append(catalog, model.ClientModel)
+		}
+	}
+	return revisionDigest(catalog)
+}
+
+// nativeModelRevision also captures per-auth model availability: each enabled
+// mapping is exposed only to its bound key (or to every key when unbound).
+// Upstream routing details and disabled mappings never change that view.
+func nativeModelRevision(models []modelMapping) string {
+	type binding struct {
+		ClientModel string `json:"client_model"`
+		KeyID       string `json:"key_id"`
+	}
+	bindings := make([]binding, 0, len(models))
+	for _, model := range models {
+		if model.Enabled {
+			bindings = append(bindings, binding{ClientModel: model.ClientModel, KeyID: model.KeyID})
+		}
+	}
+	return revisionDigest(bindings)
+}
+
+func revisionDigest(value any) string {
+	raw, _ := json.Marshal(value)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:12])
 }
@@ -928,6 +966,7 @@ func currentState() pluginState {
 		DebugMode:   state.DebugMode,
 		ProxyURL:    state.ProxyURL,
 		RequestEdit: cloneRequestEdit(state.RequestEdit),
+		DSMLRepair:  cloneDSMLRepair(state.DSMLRepair),
 	}
 }
 
@@ -940,7 +979,7 @@ func publicState() map[string]any {
 	stateMu.RLock()
 	published := publishedRevision
 	stateMu.RUnlock()
-	return map[string]any{"capabilities": map[string]bool{"historical_stats": true, "time_series_stats": true}, "keys": keys, "catalog": snapshot.Catalog, "models": snapshot.Models, "debug_mode": snapshot.DebugMode, "proxy_url": snapshot.ProxyURL, "proxies": snapshot.Proxies, "request_edit": snapshot.RequestEdit, "models_revision": modelRevision(snapshot.Models), "published_revision": published}
+	return map[string]any{"capabilities": map[string]bool{"historical_stats": true, "time_series_stats": true}, "keys": keys, "catalog": snapshot.Catalog, "models": snapshot.Models, "debug_mode": snapshot.DebugMode, "proxy_url": snapshot.ProxyURL, "proxies": snapshot.Proxies, "request_edit": snapshot.RequestEdit, "dsml_repair": publicDSMLRepair(snapshot.DSMLRepair), "models_revision": modelRevision(snapshot.Models), "published_revision": published}
 }
 
 func publicKey(key apiKey) safeKey {
@@ -1141,6 +1180,7 @@ func loadState() {
 		stored.Models = []modelMapping{}
 	}
 	stored.RequestEdit = cloneRequestEdit(stored.RequestEdit)
+	stored.DSMLRepair = cloneDSMLRepair(stored.DSMLRepair)
 	for i := range stored.Models {
 		stored.Models[i].ClientModel = strings.TrimPrefix(stored.Models[i].ClientModel, pluginID+"/")
 	}

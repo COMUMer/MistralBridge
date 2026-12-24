@@ -62,7 +62,7 @@ flowchart LR
 
 模型目录拉取调用凭证 API 地址下的 `/models`。如果目录条目都没有 `completion_chat` 字段，目录中的非空模型 ID 会作为候选项；只要上游提供了该字段，插件就只保留值为 `true` 的模型。目录同步只更新候选目录，不会自动创建或启用映射。
 
-模型映射和 CPA 模型列表通过 revision 同步。插件以当前映射 JSON 的 SHA-256 前 12 字节计算 `models_revision`。控制台调用 CPA 自身的 `PATCH /v0/management/plugins/mistral-bridge-comum/config` 写入该 revision，CPA 随后调用 `model.static` 重新读取模型。此时插件更新 `published_revision`，控制台通过两者相等判断同步完成。这个配置路径由 CPA 提供，不是插件注册的自定义管理路由。
+模型映射和 CPA 模型列表通过 revision 同步。`models_revision` 只对启用映射的客户端模型名计算 SHA-256 前 12 字节，因此修改上游模型、思考映射、图片裁剪、凭证绑定或停用映射不会触发模型重新发布；凭证侧另以启用映射的客户端模型名与绑定凭证计算 `nativeModelRevision`，用于更新引用文件的 `bridge_models_revision`。控制台调用 CPA 自身的 `PATCH /v0/management/plugins/mistral-bridge-comum/config` 写入该 revision，CPA 随后调用 `model.static` 重新读取模型。此时插件更新 `published_revision`，控制台通过两者相等判断同步完成；revision 未变化时控制台直接跳过发布请求。这个配置路径由 CPA 提供，不是插件注册的自定义管理路由。
 
 ## 请求转换
 
@@ -98,11 +98,21 @@ flowchart LR
 
 非流式响应和 SSE usage 都会提取输入、输出和总 Token。缓存 Token 从 `prompt_tokens_details.cached_tokens` 或兼容字段 `num_cached_tokens` 读取。`total_tokens` 缺失时由输入与输出 Token 相加得到。
 
+### DeepSeek DSML 流式修复
+
+流式响应可在配置 `dsml_repair` 开启后，对配置白名单中的上游 DeepSeek 模型执行 DSML 工具调用恢复。开关默认关闭；模型必须同时满足白名单匹配（忽略大小写）、映射后的上游模型名和 DeepSeek 模型名前缀。配置保存在插件状态中，控制台“DSML 修复”页和 `PATCH /dsml-repair` 均可更新。
+
+修复层位于 `normalizeChoices` 之后、`host.stream.emit` 之前，按 choice 与 `content`、`reasoning_content`、`reasoning` 字段分别维护状态。它识别带 DSML marker（全角/半角竖线、单/双竖线及可选空白）和不带 marker 的已知结构标签，支持 `tool_calls`、`function_calls`、`calls`、`invoke`、`parameter`、缺失外层包裹、多个 invoke、多行参数、自闭合空参数以及 `string="true|false"`。工具名从最终上游请求的 `tools` 校验；没有工具声明或 `tool_choice=none` 时不生成调用，但仍会清理正文中的 DSML 文本。代码块和行内代码按增量 Markdown 状态屏蔽（简化实现，不覆盖全部 CommonMark 边界）；该屏蔽作用于 DSML 参数值之外的正文，参数值内的反引号不改变外层 Markdown 状态。参数值内出现结构闭合标签时，解析器按结构结束处理；当前 invoke 尚未结束时，若随后出现非空白正文、重复的参数闭合或缺失必要的参数闭合，则该 invoke 判为无效，不会下发截断参数。由于 DSML 没有转义机制，参数值内完整嵌套 DSML 结构（包括成对的结构闭合标签）不在支持范围内，可能提前结束外层调用。流结束时的未完成标签候选按残缺丢弃；未完成块的回退文本会在输出前再次清理识别到的 DSML 标签。
+
+完整且校验通过的 invoke 在闭合时构造调用；生成 ID 采用 Mistral 要求的 9 位字母数字，并避免同一响应内重复（包括同事件已出现的原生 ID）。恢复出的调用延迟到该 choice 的 finish 前下发：如果上游原生 `tool_calls` 已经出现，则丢弃恢复结果并保留原生调用，避免重复。最终 choice 存在工具调用且原 `finish_reason` 为 `stop` 或显式空字符串时改为 `tool_calls`；`null`、缺失值视为尚未结束，`length`、`content_filter` 保留原值。合成帧复用当前响应信封、不携带 usage，原始 finish、usage 和 `[DONE]` 的相对顺序保持不变；finish 事件同时携带正文与未闭合 DSML 时，先输出当前正文，再输出残缺块的回退文本，避免顺序反转。单个 invoke 字节数、参数数量、标签缓冲、回退文本缓冲和待发送调用数量均有上限：单个 invoke 字节数、参数数量或待发送调用数量超限时不生成对应调用；标签缓冲超限时丢弃超长候选并使当前 invoke 失效；回退文本缓冲超限时截断回退文本；均不泄漏原始标签。
+
+本次修复只接入流式路径；非流式响应的现有规整行为本次未修改。
+
 上游错误支持字符串消息以及 `detail`、`error.detail`、`message.detail` 和 `error.message.detail` 包装的校验数组。校验摘要只保留字段路径 `loc` 和原因 `msg`，不向客户端转发包含原始请求数据的 `input`。
 
 ## 模型限额调度
 
-`native_auth.go` 注册原生凭证并同步其生命周期；CPA 执行优先级、权重、重试和上游错误冷却。`rate_limits.go` 只检查所选凭证的 RPS Token Bucket 和 TPM 预留；在突发额度内即时放行，耗尽后排队，超出等待上限时返回结构化临时冷却提示。普通请求在响应后结算，流式请求由 relay 在完成或中断时结算。具体限额、估算边界和集成测试见 [模型限额与冷却](rate-limits.md)。
+`native_auth.go` 注册原生凭证并同步其生命周期；模型注册只补写缺失或变化的引用文件，不再强制重写全部 Key。CPA 执行优先级、权重、重试和上游错误冷却。`rate_limits.go` 只检查所选凭证的 RPS Token Bucket 和 TPM 预留；在突发额度内即时放行，耗尽后排队，超出等待上限时返回结构化临时冷却提示。普通请求在响应后结算，流式请求由 relay 在完成或中断时结算。具体限额、估算边界和集成测试见 [模型限额与冷却](rate-limits.md)。
 
 ## 凭证与额度
 
@@ -114,7 +124,7 @@ flowchart LR
 
 额度检查 `POST /keys/quota/check` 始终刷新该凭证，检查当前使用渠道的月度额度与 `windows` 中每个周期是否仍有剩余，返回 `usable`、`over_limit`、按周期明细和最新 `safeKey`；按量付费开启时仍判定套餐额度是否超限，并在界面提示超额可能继续计费。Mistral 的 `windows` 条目可能省略 `amount`/`used` 字段，此时仍保存 `usage_percentage`、`resets_at` 并展示周度等周期；`has_limit` 用于区分是否存在可用的绝对额度金额，超限判断则始终以百分比为准。部分账号也可能只返回 `usage_percentage` 和 `resets_at`，此时月度额度同样可以仅按百分比展示，周度等窗口仍保留。
 
-当前渠道的额度池不可用时，执行请求前先检查另一边额度池；Vibe 与 Studio 之间可双向自动切换，任一池的月度或全部 `windows` 出现耗尽、无可用额度或查询不可用时切到另一边，额度恢复或 `reset_at` 到期后自动切回。请求前若额度缓存超过 5 分钟，会在调度锁外按 Key 串行刷新一次。两边额度数据都明确确认耗尽（非临时查询错误）时，自动停用该凭证并同步到 CPA 原生凭证；手动重新启用后，下一次额度刷新若仍两边耗尽会再次停用。两边都耗尽时请求调度会直接返回 429，不再发往上游。原生凭证引用文件的同步只处理本次变更涉及的 Key（模型映射或模型绑定变化时更新全部 Key 的 `bridge_models_revision`）；启用、停用和编辑不再为此读取或重写所有 CPA 凭证文件。控制台在批量或单条启停后直接使用响应中的最新状态，不再重新请求 `/state` 触发全量同步。
+当前渠道的额度池不可用时，执行请求前先检查另一边额度池；Vibe 与 Studio 之间可双向自动切换，任一池的月度或全部 `windows` 出现耗尽、无可用额度或查询不可用时切到另一边，额度恢复或 `reset_at` 到期后自动切回。请求前若额度缓存超过 5 分钟，会在调度锁外按 Key 串行刷新一次。两边额度数据都明确确认耗尽（非临时查询错误）时，自动停用该凭证并同步到 CPA 原生凭证；手动重新启用后，下一次额度刷新若仍两边耗尽会再次停用。两边都耗尽时请求调度会直接返回 429，不再发往上游。原生凭证引用文件的同步只处理本次变更涉及的 Key（模型目录或模型绑定变化时更新全部 Key 的 `bridge_models_revision`）；启用、停用和编辑不再为此读取或重写所有 CPA 凭证文件。同步优先直接扫描 CPA auth 目录中的确定性引用文件，内容未变时跳过 `host.auth.save`，仅在 auth 目录尚未解析或不存在时回退到 `host.auth.list`。控制台在批量或单条启停后直接使用响应中的最新状态，不再重新请求 `/state` 触发全量同步；模型映射、目录拉取和默认代理保存也直接复用接口返回的完整状态。
 
 `PATCH /proxy` 接收 `proxy_url` 字符串；空字符串恢复沿用 CPA 配置。配置经过协议、主机和端口校验，并通过现有原子状态写入持久化；保存失败时回滚。代理支持 URL 中的认证信息，设置页直接显示地址。聊天请求开始时读取代理配置快照，保存变更不切换正在进行的流。代理 Transport 复用连接，切换配置或插件关闭时清理空闲连接。
 
@@ -124,8 +134,9 @@ flowchart LR
 
 | 方法和路径 | 行为 |
 | --- | --- |
-| `GET /state` | 返回凭证掩码、模型目录、映射和 revision |
+| `GET /state` | 返回凭证掩码、模型目录、映射、调试/代理/请求编辑/DSML 修复设置和 revision |
 | `PATCH /request-edit` | 独立更新内置映射开关或替换有序自定义规则，保存失败回滚 |
+| `PATCH /dsml-repair` | 更新流式 DeepSeek DSML 修复开关及上游模型白名单 |
 | `POST /request-edit/preview` | 使用当前配置预览输入标头和请求体，不调用上游 |
 | `GET /request-edit/debug-records` | 搜索、分页返回仍有调试明细的记录元数据 |
 | `GET /request-edit/debug-record?id=...&kind=...` | 默认读取真实原始请求，可显式选择执行器输入或上游请求，不读取完整响应，不调用上游 |
@@ -152,7 +163,7 @@ flowchart LR
 
 | 文件或目录 | 内容和限制 |
 | --- | --- |
-| `state.json` | 凭证、模型目录、模型映射、调试模式、代理和请求编辑设置 |
+| `state.json` | 凭证、模型目录、模型映射、调试模式、代理、请求编辑和 DSML 修复设置 |
 | `requests.jsonl` | 兼容旧版的请求明细；默认最多 10,000 条、30 天、32 MiB，达到限额后分批清理 |
 | `telemetry/` | 独立版本的保留设置、历史日汇总快照及有界恢复 journal |
 | `debug-logs/<id>.json` | 单条调试交换记录，最多保留 100 条，总量最多 256 MiB |

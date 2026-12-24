@@ -23,6 +23,7 @@ This fork uses the independent plugin ID `mistral-bridge-comum` and display name
 ## Features
 
 - **Protocol adaptation** converts assistant reasoning fields, Mistral thinking/text content, and streaming deltas, including reasoning in tool-call messages.
+- **DeepSeek DSML repair** recovers streaming DSML tool calls for selected upstream DeepSeek models. It is off by default, never rewrites or duplicates native tool_calls, and normalizes finish_reason to tool_calls when tool calls are present and the upstream value is stop or empty.
 - **Credential management** adds, edits, and tests multiple keys, refreshes monthly and weekly Vibe / Studio quotas in batches, checks the active channel quota and reports each period’s reset time, enables or disables credentials in batches, switches Vibe / Studio request channels, and configures scheduling priority. When either Vibe or Studio quota is exhausted or unavailable, requests automatically switch to the other pool and switch back after recovery; when both pools are confirmed exhausted, the credential is disabled automatically; quota data is refreshed before requests on the cache interval.
 - **Model mappings** fetch the upstream catalog and configure client-facing names and reasoning-effort mappings. Changes to mappings and their enabled state update CPA's model list.
 - **Historical statistics** persist daily UTC aggregates by model and credential independently of request details. Configure detail retention by count, age, and size, and inspect history completeness across upgrades and downgrades. [Storage and compatibility](docs/history-statistics.md)
@@ -155,7 +156,7 @@ Use Go 1.26.11 and a C compiler for the target platform. On Linux amd64, run the
 ```sh
 CGO_ENABLED=1 GOAMD64=v1 CGO_CFLAGS="-O2 -g -march=x86-64" \
   go build -trimpath -buildvcs=false -buildmode=c-shared \
-  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.9" \
+  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.10" \
   -o build/mistral-bridge-comum.so ./cmd/mistral-bridge
 ```
 
@@ -172,11 +173,11 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
 A push to `main` runs checks, tests, Ubuntu amd64 / arm64 builds, and dynamic-library loading checks. The resulting `mistral-bridge-comum-dev-<commit>` Actions artifact is retained for 14 days.
 
-Pushing a numeric version tag such as `v0.5.9` runs the same pipeline and creates a **Release draft** with generated notes after all checks pass. The tag sets the embedded plugin version. The draft includes two Ubuntu ZIPs and SHA-256 `checksums.txt`. Asset names follow `mistral-bridge-comum_<version>_<goos>_<goarch>.zip`, with the corresponding dynamic library at the ZIP root.
+Pushing a numeric version tag such as `v0.5.10` runs the same pipeline and creates a **Release draft** with generated notes after all checks pass. The tag sets the embedded plugin version. The draft includes two Ubuntu ZIPs and SHA-256 `checksums.txt`. Asset names follow `mistral-bridge-comum_<version>_<goos>_<goarch>.zip`, with the corresponding dynamic library at the ZIP root.
 
 ```sh
-git tag v0.5.9
-git push origin v0.5.9
+git tag v0.5.10
+git push origin v0.5.10
 ```
 
 Replace the example version with the version you intend to release. Reruns update existing drafts and attachments, while published releases are protected. Review and publish the draft when ready. The store discovers versions through GitHub's latest-release API. The workflow uses the repository's automatic `GITHUB_TOKEN`. [Plugin store requirements](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store#release-requirements)

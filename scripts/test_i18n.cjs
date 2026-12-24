@@ -62,6 +62,11 @@ test("standalone storage changes retranslate messages, plurals and nested API er
   assert.equal(api.systemMessage(reason), "Rule 2 (用户名称 {0}): Source: Invalid header name.");
   assert.equal(api.systemMessage("编辑"), "编辑");
   assert.equal(api.systemMessage("upstream diagnostic 用户数据"), "upstream diagnostic 用户数据");
+  assert.equal(api.systemMessage("请提供 DSML 修复开关或模型列表"), "Provide a DSML repair switch or model list.");
+  assert.equal(api.systemMessage("启用 DSML 修复时必须填写目标上游模型"), "Enter the target upstream model when enabling DSML repair.");
+  assert.equal(api.systemMessage("DSML 修复模型名称过长（最多 200 字节）"), "DSML repair model names can be at most 200 bytes.");
+  assert.equal(api.systemMessage("DSML 修复仅支持 DeepSeek 模型：mistral-large"), "DSML repair only supports DeepSeek models: mistral-large.");
+  assert.equal(api.systemMessage("最多配置 64 个 DSML 修复模型"), "At most 64 DSML repair models can be configured.");
   assert.equal(api.t("代理池 · {0}", "编辑 {1}"), "Proxy pool · 编辑 {1}");
 
   stored = "zh-CN";

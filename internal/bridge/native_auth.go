@@ -79,6 +79,7 @@ func parseNativeAuth(raw []byte) ([]byte, error) {
 		return okEnvelope(map[string]bool{"Handled": false})
 	}
 	configureDataDirectory(req.Host.AuthDir)
+	configureNativeAuthRoot(req.Host.AuthDir)
 	doc, err := authDocument(req.RawJSON, nil)
 	if err != nil {
 		return nil, err
@@ -126,7 +127,10 @@ func parseNativeAuth(raw []byte) ([]byte, error) {
 }
 
 func getNativeKey(id string) (apiKey, bool) {
-	for _, key := range currentState().Keys {
+	loadState()
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+	for _, key := range state.Keys {
 		if key.ID == id {
 			return key, true
 		}
@@ -169,17 +173,21 @@ func nativeModels(raw []byte) ([]byte, error) {
 		return nil, err
 	}
 	configureDataDirectory(req.Host.AuthDir)
+	configureNativeAuthRoot(req.Host.AuthDir)
 	models := make([]map[string]any, 0)
 	if req.AuthProvider != pluginID {
 		return okEnvelope(map[string]any{"Provider": pluginID, "Models": models})
 	}
 	key, err := selectedNativeKey(rpcExecutorRequest{AuthID: req.AuthID, AuthProvider: req.AuthProvider, StorageJSON: req.StorageJSON, AuthMetadata: req.Metadata})
 	if err == nil {
-		for _, model := range currentState().Models {
+		loadState()
+		stateMu.RLock()
+		for _, model := range state.Models {
 			if model.Enabled && (model.KeyID == "" || model.KeyID == key.ID) {
 				models = append(models, modelInfo(model))
 			}
 		}
+		stateMu.RUnlock()
 	}
 	return okEnvelope(map[string]any{"Provider": pluginID, "Models": models})
 }
@@ -208,8 +216,8 @@ func syncNativeAuths(before *pluginState, force bool) error {
 }
 
 // Most console mutations affect one key or some credentials. Read and write
-// only those reference files instead of every CPA credential; model changes
-// still touch all files so CPA notices the new models revision.
+// only those reference files instead of every CPA credential; model
+// availability changes still touch all files so CPA notices the new revision.
 func syncNativeAuthsAfterMutation(before *pluginState) error {
 	if !nativeAuthEnabled.Load() {
 		return nil
@@ -242,7 +250,7 @@ func syncNativeAuthsAfterMutation(before *pluginState) error {
 			break
 		}
 	}
-	if modelRevision(before.Models) != modelRevision(current.Models) {
+	if nativeModelRevision(before.Models) != nativeModelRevision(current.Models) {
 		return syncNativeAuthsFiltered(before, false, nil, removed)
 	}
 	if len(only) > 0 {
@@ -264,16 +272,42 @@ func nativeKeyProxyChanged(before, current pluginState, old, next apiKey) bool {
 	return (oldErr == nil) != (newErr == nil) || oldProxy != newProxy
 }
 
-func syncNativeAuthsFiltered(before *pluginState, force bool, only map[string]bool, removeStale bool) error {
-	if !nativeAuthEnabled.Load() {
-		return nil
+func configureNativeAuthRoot(authDir string) {
+	authDir = strings.TrimSpace(authDir)
+	if authDir == "" {
+		return
 	}
-	nativeSyncMu.Lock()
-	defer nativeSyncMu.Unlock()
-	snapshot := currentState()
+	nativeAuthRoot.Store(authDir)
+	nativeAuthEnabled.Store(true)
+}
+
+// nativeReferenceFiles returns this plugin's deterministic reference files.
+// They live in the local CPA auth directory, so a directory scan is enough to
+// read them without one host RPC per credential. host.auth.list remains a
+// fallback when the auth directory is not known yet or does not exist.
+func nativeReferenceFiles() (map[string]string, error) {
+	files := make(map[string]string)
+	if root, _ := nativeAuthRoot.Load().(string); root != "" {
+		entries, err := os.ReadDir(root)
+		if err == nil {
+			for _, entry := range entries {
+				name := entry.Name()
+				if !entry.IsDir() && strings.HasPrefix(name, pluginID+"-") && strings.HasSuffix(name, ".json") {
+					files[name] = ""
+				}
+			}
+			return files, nil
+		}
+		if !os.IsNotExist(err) {
+			return nil, err
+		}
+		// The configured directory may not be created yet, or a stale root may
+		// point at the wrong path. Fall back to CPA's view before treating every
+		// persisted reference as missing.
+	}
 	raw, err := hostCall("host.auth.list", map[string]any{})
 	if err != nil {
-		return fmt.Errorf("list CPA credentials: %w", err)
+		return nil, fmt.Errorf("list CPA credentials: %w", err)
 	}
 	var listing struct {
 		Files []struct {
@@ -282,27 +316,26 @@ func syncNativeAuthsFiltered(before *pluginState, force bool, only map[string]bo
 		} `json:"files"`
 	}
 	if err := json.Unmarshal(raw, &listing); err != nil {
-		return err
+		return nil, err
 	}
-	files := make(map[string]string)
 	for _, file := range listing.Files {
-		files[file.Name] = file.AuthIndex
+		if strings.HasPrefix(file.Name, pluginID+"-") && strings.HasSuffix(file.Name, ".json") {
+			files[file.Name] = file.AuthIndex
+		}
 	}
-	// A live but not-yet-loaded auth manager lists no physical files. Merge only
-	// our reference filenames so startup never overwrites persisted CPA options.
-	if root, _ := nativeAuthRoot.Load().(string); root != "" {
-		entries, err := os.ReadDir(root)
-		if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if !entry.IsDir() && strings.HasPrefix(name, pluginID+"-") && strings.HasSuffix(name, ".json") {
-				if _, exists := files[name]; !exists {
-					files[name] = ""
-				}
-			}
-		}
+	return files, nil
+}
+
+func syncNativeAuthsFiltered(before *pluginState, force bool, only map[string]bool, removeStale bool) error {
+	if !nativeAuthEnabled.Load() {
+		return nil
+	}
+	nativeSyncMu.Lock()
+	defer nativeSyncMu.Unlock()
+	snapshot := currentState()
+	files, err := nativeReferenceFiles()
+	if err != nil {
+		return err
 	}
 	previous := make(map[string]apiKey)
 	if before != nil {
@@ -310,7 +343,7 @@ func syncNativeAuthsFiltered(before *pluginState, force bool, only map[string]bo
 			previous[key.ID] = key
 		}
 	}
-	revision := modelRevision(snapshot.Models)
+	revision := nativeModelRevision(snapshot.Models)
 	currentNames := make(map[string]bool, len(snapshot.Keys))
 	for _, key := range snapshot.Keys {
 		currentNames[nativeAuthFile(key.ID)] = true
@@ -394,7 +427,7 @@ func syncNativeAuthKey(snapshot pluginState, previous map[string]apiKey, files m
 	// A revision change makes CPA refresh model eligibility, including bindings.
 	doc["bridge_models_revision"] = revision
 	encoded, _ := json.Marshal(doc)
-	if existing && index != "" && !force && bytes.Equal(original, encoded) {
+	if existing && !force && bytes.Equal(original, encoded) {
 		nativeMetadata.Store(key.ID, doc)
 		return nil
 	}
