@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1197,7 +1198,7 @@ func TestDSMLRelayStreamIntegration(t *testing.T) {
 	req := rpcExecutorRequest{Model: "deepseek-v4-1-flash-1017", Stream: true, StreamID: "client"}
 	trace := newRequestTrace(req)
 	reader := &dsmlChunkedReader{data: []byte(stream), chunkSize: 7}
-	relayStream(req, upstreamStreamResponse{StatusCode: http.StatusOK, StreamID: "client", reader: reader, cleanup: func() {}}, trace, repair)
+	relayStream(req, upstreamStreamResponse{StatusCode: http.StatusOK, StreamID: "client", reader: reader, cleanup: func() {}}, trace, repair, nil)
 
 	text := string(emitted)
 	if strings.Contains(text, "｜DSML｜") || strings.Contains(text, "</invoke>") || strings.Contains(text, "</parameter>") {
@@ -1212,6 +1213,189 @@ func TestDSMLRelayStreamIntegration(t *testing.T) {
 	}
 	if !strings.Contains(text, `"content":"前"`) || !strings.Contains(text, `"content":"后"`) {
 		t.Fatalf("stream content was not preserved: %s", text)
+	}
+}
+
+func dsmlSSELine(t *testing.T, content string, finish any) string {
+	t.Helper()
+	delta := map[string]any{}
+	if content != "" {
+		delta["content"] = content
+	}
+	raw, err := json.Marshal(map[string]any{
+		"id":      "retry",
+		"object":  "chat.completion.chunk",
+		"created": 1,
+		"model":   "deepseek-v4-1-flash-1017",
+		"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "data: " + string(raw) + "\n\n"
+}
+
+// dsmlHostBridge scripts the host stream callbacks so relayStream can open a
+// second upstream attempt without any network access.
+type dsmlHostBridge struct {
+	t       *testing.T
+	scripts []string
+	queues  map[string][][]byte
+	next    int
+	emitted bytes.Buffer
+	errors  []string
+}
+
+func newDSMLHostBridge(t *testing.T, scripts ...string) *dsmlHostBridge {
+	t.Helper()
+	bridge := &dsmlHostBridge{t: t, scripts: scripts, queues: map[string][][]byte{}}
+	bridge.queues["stream-0"] = [][]byte{[]byte(scripts[0])}
+	hostCall = bridge.call
+	return bridge
+}
+
+func (b *dsmlHostBridge) call(method string, payload any) (json.RawMessage, error) {
+	switch method {
+	case "host.http.do_stream":
+		index := b.next
+		b.next++
+		if index+1 >= len(b.scripts) {
+			b.t.Fatalf("unexpected extra upstream stream")
+		}
+		id := fmt.Sprintf("stream-%d", index+1)
+		b.queues[id] = [][]byte{[]byte(b.scripts[index+1])}
+		return json.RawMessage(fmt.Sprintf(`{"status_code":200,"stream_id":%q}`, id)), nil
+	case "host.http.stream_read":
+		fields, _ := payload.(map[string]any)
+		id, _ := fields["stream_id"].(string)
+		queue := b.queues[id]
+		if len(queue) == 0 {
+			return json.RawMessage(`{"done":true}`), nil
+		}
+		chunk := queue[0]
+		b.queues[id] = queue[1:]
+		raw, _ := json.Marshal(map[string]any{"payload": chunk})
+		return raw, nil
+	case "host.http.stream_close", "host.stream.close":
+		return json.RawMessage(`{}`), nil
+	case "host.stream.emit":
+		fields, _ := payload.(map[string]any)
+		if frame, ok := fields["payload"].([]byte); ok {
+			b.emitted.Write(frame)
+		} else if message, ok := fields["error"].(string); ok {
+			b.errors = append(b.errors, message)
+		}
+		return json.RawMessage(`{}`), nil
+	}
+	b.t.Fatalf("unexpected host call: %s", method)
+	return nil, nil
+}
+
+func TestDSMLRelayRetriesOrphanTail(t *testing.T) {
+	isolatedState(t)
+	repair := dsmlTestRepair(t, "read")
+	req := rpcExecutorRequest{Model: "deepseek-v4-1-flash-1017", Stream: true, StreamID: "client", HostCallbackID: "cb"}
+	first := dsmlSSELine(t, "枚举收据/发票/报价 PDF 视图源码，确认未转义 `{!!`。 </|DSML|parameter>", nil) +
+		dsmlSSELine(t, "</|DSML|invoke>", nil) +
+		dsmlSSELine(t, "</|DSML|calls>", nil) +
+		dsmlSSELine(t, "", "stop")
+	second := dsmlSSELine(t, `<|DSML|calls><|DSML|invoke name="read"><|DSML|parameter name="path" string="true">/tmp/a</|DSML|parameter></|DSML|invoke></|DSML|calls>`, nil) +
+		dsmlSSELine(t, "", "stop")
+	bridge := newDSMLHostBridge(t, first, second)
+
+	body := dsmlRequestBody(t, "read")
+	retry := &streamRetry{
+		request: upstreamRequest{URL: "https://api.mistral.ai/v1/chat/completions", HostCallbackID: "cb"},
+		body:    body, config: &dsmlRepairConfig{Enabled: true, Models: []string{"deepseek-v4-1-flash-1017"}},
+		model: "deepseek-v4-1-flash-1017",
+	}
+	trace := newRequestTrace(req)
+	relayStream(req, upstreamStreamResponse{StatusCode: http.StatusOK, StreamID: "stream-0"}, trace, repair, retry)
+
+	text := bridge.emitted.String()
+	if bridge.next != 1 {
+		t.Fatalf("upstream attempts = %d, want 1 retry", bridge.next)
+	}
+	if !strings.Contains(text, `"tool_calls"`) || !strings.Contains(text, `"finish_reason":"tool_calls"`) {
+		t.Fatalf("retry did not recover a tool call: %s", text)
+	}
+	if strings.Contains(text, `"finish_reason":"stop"`) {
+		t.Fatalf("orphan tail must not end the turn: %s", text)
+	}
+	if strings.Contains(text, "DSML") {
+		t.Fatalf("recovered stream leaked DSML markup: %s", text)
+	}
+	if len(bridge.errors) != 0 {
+		t.Fatalf("unexpected stream error: %v", bridge.errors)
+	}
+}
+
+func TestDSMLRelayRetryExhaustedEndsWithError(t *testing.T) {
+	isolatedState(t)
+	repair := dsmlTestRepair(t, "read")
+	req := rpcExecutorRequest{Model: "deepseek-v4-1-flash-1017", Stream: true, StreamID: "client", HostCallbackID: "cb"}
+	orphan := func() string {
+		return dsmlSSELine(t, "前缀 </|DSML|parameter>", nil) +
+			dsmlSSELine(t, "</|DSML|invoke>", nil) +
+			dsmlSSELine(t, "", "stop")
+	}
+	bridge := newDSMLHostBridge(t, orphan(), orphan())
+
+	body := dsmlRequestBody(t, "read")
+	retry := &streamRetry{
+		request: upstreamRequest{URL: "https://api.mistral.ai/v1/chat/completions", HostCallbackID: "cb"},
+		body:    body, config: &dsmlRepairConfig{Enabled: true, Models: []string{"deepseek-v4-1-flash-1017"}},
+		model: "deepseek-v4-1-flash-1017",
+	}
+	trace := newRequestTrace(req)
+	relayStream(req, upstreamStreamResponse{StatusCode: http.StatusOK, StreamID: "stream-0"}, trace, repair, retry)
+
+	text := bridge.emitted.String()
+	if bridge.next != 1 {
+		t.Fatalf("upstream attempts = %d, want exactly one retry", bridge.next)
+	}
+	if strings.Contains(text, `"finish_reason":"stop"`) || strings.Contains(text, `"finish_reason":"tool_calls"`) {
+		t.Fatalf("exhausted retry must not send a terminal finish frame: %s", text)
+	}
+	if len(bridge.errors) != 1 || bridge.errors[0] != dsmlUnrecoverableMessage {
+		t.Fatalf("stream errors = %v", bridge.errors)
+	}
+}
+
+func TestDSMLRelayRetriesTruncatedStream(t *testing.T) {
+	isolatedState(t)
+	repair := dsmlTestRepair(t, "read")
+	req := rpcExecutorRequest{Model: "deepseek-v4-1-flash-1017", Stream: true, StreamID: "client", HostCallbackID: "cb"}
+	// The first attempt ends without any finish_reason: the upstream closed mid-turn.
+	first := dsmlSSELine(t, "前半", nil)
+	second := dsmlSSELine(t, `<|DSML|invoke name="read"><|DSML|parameter name="path" string="true">/tmp/a</|DSML|parameter></|DSML|invoke>`, nil) +
+		dsmlSSELine(t, "", "stop")
+	bridge := newDSMLHostBridge(t, first, second)
+
+	body := dsmlRequestBody(t, "read")
+	retry := &streamRetry{
+		request: upstreamRequest{URL: "https://api.mistral.ai/v1/chat/completions", HostCallbackID: "cb"},
+		body:    body, config: &dsmlRepairConfig{Enabled: true, Models: []string{"deepseek-v4-1-flash-1017"}},
+		model: "deepseek-v4-1-flash-1017",
+	}
+	trace := newRequestTrace(req)
+	relayStream(req, upstreamStreamResponse{StatusCode: http.StatusOK, StreamID: "stream-0"}, trace, repair, retry)
+
+	text := bridge.emitted.String()
+	if bridge.next != 1 {
+		t.Fatalf("upstream attempts = %d, want one retry", bridge.next)
+	}
+	if !strings.Contains(text, `"finish_reason":"tool_calls"`) || !strings.Contains(text, `"tool_calls"`) {
+		t.Fatalf("truncated stream was not recovered: %s", text)
+	}
+	if strings.Contains(text, `"finish_reason":"stop"`) {
+		t.Fatalf("truncated stream must not end the turn: %s", text)
+	}
+	if !strings.Contains(text, "前半") {
+		t.Fatalf("text before the truncation was dropped: %s", text)
+	}
+	if len(bridge.errors) != 0 {
+		t.Fatalf("unexpected stream error: %v", bridge.errors)
 	}
 }
 

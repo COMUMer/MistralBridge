@@ -162,6 +162,11 @@ type dsmlFieldScanner struct {
 	invoke       *dsmlInvokeState
 	allowedTools map[string]struct{}
 	canRecover   bool
+	// sawInvoke records a leaked invoke opening; orphanCloser records a closing
+	// tag that arrived without its opening. Both are evidence that the model
+	// meant to call a tool, so the relay can retry instead of ending the turn.
+	sawInvoke    bool
+	orphanCloser bool
 
 	scanningTag          bool
 	discardTag           bool
@@ -263,6 +268,7 @@ func (fs *dsmlFieldScanner) releaseLiteral(raw []byte, out *strings.Builder) {
 }
 
 func (fs *dsmlFieldScanner) startInvoke(tag dsmlTag) {
+	fs.sawInvoke = true
 	name := ""
 	if tag.Attrs != nil {
 		name = strings.TrimSpace(tag.Attrs["name"])
@@ -435,6 +441,7 @@ func (fs *dsmlFieldScanner) handleTag(tag dsmlTag, raw []byte, calls *[]dsmlTool
 	}
 	if fs.mode == dsmlModeText {
 		if tag.Closing {
+			fs.orphanCloser = true
 			return
 		}
 		switch tag.Name {

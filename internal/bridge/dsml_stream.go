@@ -31,12 +31,16 @@ type dsmlChoiceState struct {
 	pendingBytes int
 	native       bool
 	finished     bool
+	sawInvoke    bool
+	orphanCloser bool
 }
 
 type dsmlReadyCalls struct {
-	calls   []dsmlToolCall
-	native  bool
-	flushed []dsmlFieldFlush
+	calls        []dsmlToolCall
+	native       bool
+	flushed      []dsmlFieldFlush
+	sawInvoke    bool
+	orphanCloser bool
 }
 
 type dsmlStreamRepair struct {
@@ -46,6 +50,9 @@ type dsmlStreamRepair struct {
 	usedIDs      map[string]struct{}
 	envelope     map[string]json.RawMessage
 	idSource     func() string
+	// retryPending asks the relay for one more upstream attempt because the
+	// model leaked DSML evidence without leaving a recoverable call.
+	retryPending bool
 }
 
 func newDSMLStreamRepair(config *dsmlRepairConfig, upstreamModel string, requestBody []byte) *dsmlStreamRepair {
@@ -109,6 +116,8 @@ func (r *dsmlStreamRepair) finishState(state *dsmlChoiceState) dsmlReadyCalls {
 	}
 	state.fields = nil
 	ready.native = state.native
+	ready.sawInvoke = state.sawInvoke
+	ready.orphanCloser = state.orphanCloser
 	if !state.native && len(state.pending) > 0 {
 		ready.calls = state.pending
 	}
@@ -138,6 +147,12 @@ func (r *dsmlStreamRepair) processFields(state *dsmlChoiceState, delta map[strin
 			output, calls := scanner.feed(input)
 			result.output = output
 			r.addCalls(state, calls)
+			if scanner.sawInvoke {
+				state.sawInvoke = true
+			}
+			if scanner.orphanCloser {
+				state.orphanCloser = true
+			}
 		}
 		results = append(results, result)
 	}
@@ -466,6 +481,12 @@ func (r *dsmlStreamRepair) ProcessRoot(root map[string]json.RawMessage) ([][]byt
 		if (ready.native || len(callFrames) > 0) && (finishReason == "stop" || finishReason == "") {
 			choice["finish_reason"] = json.RawMessage(`"tool_calls"`)
 		}
+		// A stop after leaked DSML evidence is not a real stop: the model meant
+		// to call a tool but the call did not survive. Ask the relay to retry.
+		if !ready.native && len(callFrames) == 0 && (ready.sawInvoke || ready.orphanCloser) &&
+			(finishReason == "stop" || finishReason == "") {
+			r.retryPending = true
+		}
 		if delta != nil {
 			encoded, err := json.Marshal(delta)
 			if err != nil {
@@ -500,10 +521,23 @@ func (r *dsmlStreamRepair) FinishAll() [][]byte {
 			continue
 		}
 		ready := r.finishState(state)
+		if !ready.native && len(ready.calls) == 0 && (ready.sawInvoke || ready.orphanCloser) {
+			r.retryPending = true
+		}
 		frames = append(frames, r.textFrames(index, ready.flushed, nil)...)
 		frames = append(frames, r.callFrames(index, ready.calls)...)
 	}
 	return frames
+}
+
+// takeRetryPending reports whether the last finish decision asked for a retry,
+// clearing the flag so one decision triggers one retry.
+func (r *dsmlStreamRepair) takeRetryPending() bool {
+	if r == nil || !r.retryPending {
+		return false
+	}
+	r.retryPending = false
+	return true
 }
 
 // normalizeSSELineWithRepair is the streaming counterpart used by relayStream.

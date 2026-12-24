@@ -63,6 +63,11 @@ func ExecutorErrorEnvelope(err error) []byte {
 	return raw
 }
 
+// dsmlUnrecoverableMessage reports that the upstream leaked DSML evidence but
+// the retry could not turn it into a usable tool call. The turn fails instead
+// of ending with a false stop.
+const dsmlUnrecoverableMessage = "DSML 工具调用标记无法恢复"
+
 func emitNativeStreamError(streamID, message string) {
 	_, _ = hostCall("host.stream.emit", map[string]any{"stream_id": streamID, "error": message, "error_detail": rpcError{Code: "stream_truncated", HTTPStatus: 502, Message: message}})
 }

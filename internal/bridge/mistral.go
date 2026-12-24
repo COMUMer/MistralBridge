@@ -128,11 +128,12 @@ func performCompletionStream(ctx context.Context, req rpcExecutorRequest, trace 
 		prepared.reservation.finish(map[string]int{"total_tokens": 0})
 		return nil, err
 	}
-	trace.captureRequest(http.MethodPost, endpoint, headers, body)
-	stream, err := openUpstreamHTTPStream(ctx, upstreamRequest{
+	upstreamReq := upstreamRequest{
 		Method: http.MethodPost, URL: endpoint, Headers: headers,
 		Body: body, HostCallbackID: req.HostCallbackID,
-	}, prepared.proxyURL)
+	}
+	trace.captureRequest(http.MethodPost, endpoint, headers, body)
+	stream, err := openUpstreamHTTPStream(ctx, upstreamReq, prepared.proxyURL)
 	if err != nil {
 		trace.captureResponseError(err)
 		return nil, &statusError{Status: 502, Message: "Mistral streaming request failed"}
@@ -168,7 +169,14 @@ func performCompletionStream(ctx context.Context, req rpcExecutorRequest, trace 
 	}
 	handedOff = true
 	repair := newDSMLStreamRepair(settings.DSMLRepair, prepared.model.UpstreamModel, prepared.body)
-	go relayStream(req, stream, trace, repair, prepared.reservation)
+	var retry *streamRetry
+	if repair != nil {
+		retry = &streamRetry{
+			ctx: ctx, request: upstreamReq, proxyURL: prepared.proxyURL, body: body,
+			config: settings.DSMLRepair, model: prepared.model.UpstreamModel,
+		}
+	}
+	go relayStream(req, stream, trace, repair, retry, prepared.reservation)
 	return http.Header{"content-type": []string{"text/event-stream"}}, nil
 }
 
@@ -196,7 +204,148 @@ func readStreamErrorBody(req rpcExecutorRequest, stream upstreamStreamResponse, 
 	}
 }
 
-func relayStream(req rpcExecutorRequest, stream upstreamStreamResponse, trace *requestTrace, repair *dsmlStreamRepair, reservations ...*tokenReservation) {
+const (
+	// dsmlRetryAttempts bounds one reissued upstream request per client call.
+	dsmlRetryAttempts = 1
+	// dsmlMaxPrefillBytes bounds the assistant prefix used by a continuation.
+	dsmlMaxPrefillBytes = 256 * 1024
+)
+
+// emittedContent records the text already delivered downstream so a retry can
+// continue the message instead of repeating it.
+type emittedContent struct {
+	text strings.Builder
+}
+
+func (e *emittedContent) observe(frame []byte) {
+	if e == nil || e.text.Len() >= dsmlMaxPrefillBytes {
+		return
+	}
+	payload := bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(frame), []byte("data:")))
+	if len(payload) == 0 || payload[0] != '{' {
+		return
+	}
+	var chunk struct {
+		Choices []struct {
+			Delta struct {
+				Content string `json:"content"`
+			} `json:"delta"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(payload, &chunk) != nil {
+		return
+	}
+	for _, choice := range chunk.Choices {
+		remaining := dsmlMaxPrefillBytes - e.text.Len()
+		if remaining <= 0 {
+			return
+		}
+		content := choice.Delta.Content
+		if len(content) > remaining {
+			content = content[:remaining]
+		}
+		e.text.WriteString(content)
+	}
+}
+
+func (e *emittedContent) value() string {
+	if e == nil {
+		return ""
+	}
+	return e.text.String()
+}
+
+// streamRetry reissues the upstream request once when the first attempt ended
+// with leaked DSML evidence but no usable tool call.
+type streamRetry struct {
+	ctx      context.Context
+	request  upstreamRequest
+	proxyURL string
+	body     []byte
+	config   *dsmlRepairConfig
+	model    string
+	attempts int
+}
+
+func (r *streamRetry) exhausted() bool {
+	return r == nil || r.attempts >= dsmlRetryAttempts
+}
+
+func (r *streamRetry) next(visible string) (upstreamStreamResponse, *dsmlStreamRepair, error) {
+	r.attempts++
+	request := r.request
+	request.Body = r.body
+	if visible != "" {
+		request.Body = continuationBody(r.body, visible)
+	}
+	stream, err := openUpstreamHTTPStream(r.ctx, request, r.proxyURL)
+	if err != nil {
+		return upstreamStreamResponse{}, nil, err
+	}
+	if stream.StatusCode < 200 || stream.StatusCode > 299 {
+		stream.close(request.HostCallbackID)
+		return upstreamStreamResponse{}, nil, errors.New("Mistral 续写请求被上游拒绝")
+	}
+	return stream, newDSMLStreamRepair(r.config, r.model, r.body), nil
+}
+
+// continuationBody appends the visible text as an assistant prefix so the retry
+// continues the message instead of repeating it.
+func continuationBody(base []byte, visible string) []byte {
+	var root map[string]json.RawMessage
+	if json.Unmarshal(base, &root) != nil {
+		return base
+	}
+	var messages []json.RawMessage
+	if json.Unmarshal(root["messages"], &messages) != nil {
+		return base
+	}
+	assistant, err := json.Marshal(map[string]any{"role": "assistant", "content": visible})
+	if err != nil {
+		return base
+	}
+	messages = append(messages, assistant)
+	encoded, err := json.Marshal(messages)
+	if err != nil {
+		return base
+	}
+	root["messages"] = encoded
+	root["prefix"] = json.RawMessage("true")
+	out, err := json.Marshal(root)
+	if err != nil {
+		return base
+	}
+	return out
+}
+
+type pumpOutcome uint8
+
+const (
+	pumpDone pumpOutcome = iota
+	pumpRetry
+	pumpAborted
+)
+
+type pumpResult struct {
+	usage   map[string]int
+	outcome pumpOutcome
+	reason  string
+}
+
+func mergeUsage(total, next map[string]int) map[string]int {
+	if len(next) == 0 {
+		return total
+	}
+	if total == nil {
+		total = make(map[string]int, len(next))
+	}
+	for key, value := range next {
+		total[key] += value
+	}
+	return total
+}
+
+func relayStream(req rpcExecutorRequest, stream upstreamStreamResponse, trace *requestTrace, repair *dsmlStreamRepair, retry *streamRetry, reservations ...*tokenReservation) {
 	var streamErr error
 	var usage map[string]int
 	defer func() {
@@ -205,22 +354,72 @@ func relayStream(req rpcExecutorRequest, stream upstreamStreamResponse, trace *r
 		}
 		trace.finish(usage, streamErr)
 	}()
-	defer stream.close(req.HostCallbackID)
-	defer hostCall("host.stream.close", map[string]any{"stream_id": req.StreamID})
+	current := stream
+	defer func() {
+		current.close(req.HostCallbackID)
+		hostCall("host.stream.close", map[string]any{"stream_id": req.StreamID})
+	}()
+	visible := &emittedContent{}
+	for {
+		result := pumpStream(req, current, trace, repair, visible)
+		usage = mergeUsage(usage, result.usage)
+		switch result.outcome {
+		case pumpDone:
+			return
+		case pumpAborted:
+			streamErr = &statusError{499, "客户端已断开连接"}
+			return
+		}
+		// The attempt was not usable. Retry once instead of ending the turn,
+		// because a leaked DSML tag must never look like a deliberate stop.
+		if retry.exhausted() {
+			streamErr = &statusError{502, "Mistral 流式响应中断"}
+			emitNativeStreamError(req.StreamID, result.reason)
+			return
+		}
+		next, nextRepair, err := retry.next(visible.value())
+		if err != nil {
+			trace.captureResponseError(err)
+			streamErr = &statusError{502, "Mistral 流式响应中断"}
+			emitNativeStreamError(req.StreamID, result.reason)
+			return
+		}
+		previous := current
+		current = next
+		repair = nextRepair
+		previous.close(req.HostCallbackID)
+	}
+}
+
+// sseFrameHasFinish reports a terminal event: a non-null finish_reason or
+// [DONE]. A stream that ends without one was cut before the turn was complete.
+func sseFrameHasFinish(line []byte) bool {
+	data := bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(line), []byte("data:")))
+	if len(data) == 0 {
+		return false
+	}
+	if bytes.Equal(data, []byte("[DONE]")) {
+		return true
+	}
+	return bytes.Contains(data, []byte(`"finish_reason":"`))
+}
+
+func pumpStream(req rpcExecutorRequest, stream upstreamStreamResponse, trace *requestTrace, repair *dsmlStreamRepair, visible *emittedContent) pumpResult {
+	var usage map[string]int
 	var pending []byte
+	finishSeen := false
 	emitFrames := func(frames [][]byte) bool {
 		for _, processed := range frames {
 			if len(processed) == 0 {
 				continue
 			}
 			trace.observe(processed)
+			visible.observe(processed)
 			if _, errEmit := hostCall("host.stream.emit", map[string]any{"stream_id": req.StreamID, "payload": processed}); errEmit != nil {
-				streamErr = &statusError{499, "客户端已断开连接"}
-				if !trace.capturesDebug() {
-					return false
-				}
-				if err := drainUpstreamStream(req, stream, trace); err != nil {
-					trace.captureResponseError(err)
+				if trace.capturesDebug() {
+					if err := drainUpstreamStream(req, stream, trace); err != nil {
+						trace.captureResponseError(err)
+					}
 				}
 				return false
 			}
@@ -230,17 +429,13 @@ func relayStream(req rpcExecutorRequest, stream upstreamStreamResponse, trace *r
 	for {
 		chunk, err := stream.read(req.HostCallbackID)
 		if err != nil {
-			streamErr = &statusError{502, "Mistral 流式响应中断"}
 			trace.captureResponseError(err)
-			emitNativeStreamError(req.StreamID, "Mistral stream read failed")
-			return
+			return pumpResult{usage: usage, outcome: pumpRetry, reason: "Mistral stream read failed"}
 		}
 		trace.captureResponseChunk(chunk.Payload)
 		if chunk.Error != "" {
-			streamErr = &statusError{502, "Mistral 流式响应中断"}
 			trace.captureResponseError(errors.New(chunk.Error))
-			emitNativeStreamError(req.StreamID, "Mistral stream failed")
-			return
+			return pumpResult{usage: usage, outcome: pumpRetry, reason: "Mistral stream failed"}
 		}
 		pending = append(pending, chunk.Payload...)
 		for {
@@ -250,48 +445,66 @@ func relayStream(req rpcExecutorRequest, stream upstreamStreamResponse, trace *r
 			}
 			line := append([]byte(nil), pending[:lineEnd+1]...)
 			pending = pending[lineEnd+1:]
+			if sseFrameHasFinish(line) {
+				finishSeen = true
+			}
 			if lineUsage := parseSSEUsage(line); lineUsage != nil {
-				usage = lineUsage
+				usage = mergeUsage(usage, lineUsage)
 			}
 			frames, errLine := normalizeSSELineWithRepair(line, repair)
 			if errLine != nil {
-				streamErr = &statusError{502, "Mistral 流式响应中断"}
 				trace.captureResponseError(errLine)
-				emitNativeStreamError(req.StreamID, "Invalid Mistral stream event")
-				if trace.capturesDebug() {
-					if err := drainUpstreamStream(req, stream, trace); err != nil {
-						trace.captureResponseError(err)
-					}
+				return pumpResult{usage: usage, outcome: pumpRetry, reason: "Invalid Mistral stream event"}
+			}
+			if repair != nil && repair.takeRetryPending() {
+				// Drop the finish (or [DONE]) frame: the turn must not end here.
+				if len(frames) > 0 {
+					frames = frames[:len(frames)-1]
 				}
-				return
+				if !emitFrames(frames) {
+					return pumpResult{usage: usage, outcome: pumpAborted}
+				}
+				return pumpResult{usage: usage, outcome: pumpRetry, reason: dsmlUnrecoverableMessage}
 			}
 			if !emitFrames(frames) {
-				return
+				return pumpResult{usage: usage, outcome: pumpAborted}
 			}
 		}
 		if chunk.Done {
-			trace.completeResponse()
+			var frames [][]byte
 			if len(pending) > 0 {
+				if sseFrameHasFinish(pending) {
+					finishSeen = true
+				}
 				if lineUsage := parseSSEUsage(pending); lineUsage != nil {
-					usage = lineUsage
+					usage = mergeUsage(usage, lineUsage)
 				}
-				frames, errLine := normalizeSSELineWithRepair(pending, repair)
-				if errLine == nil {
-					if !emitFrames(frames) {
-						return
-					}
-				} else {
-					streamErr = &statusError{502, "Mistral 流式响应中断"}
+				processed, errLine := normalizeSSELineWithRepair(pending, repair)
+				if errLine != nil {
 					trace.captureResponseError(errLine)
-					return
+					return pumpResult{usage: usage, outcome: pumpRetry, reason: "Invalid Mistral stream event"}
 				}
+				frames = append(frames, processed...)
+			}
+			if repair != nil && !finishSeen {
+				// The upstream closed before the turn was complete. Emit the clean
+				// text, then retry instead of handing the host a finish-less stream.
+				if !emitFrames(frames) {
+					return pumpResult{usage: usage, outcome: pumpAborted}
+				}
+				return pumpResult{usage: usage, outcome: pumpRetry, reason: "Mistral stream closed without finish_reason"}
 			}
 			if repair != nil {
-				if !emitFrames(repair.FinishAll()) {
-					return
-				}
+				frames = append(frames, repair.FinishAll()...)
 			}
-			return
+			if !emitFrames(frames) {
+				return pumpResult{usage: usage, outcome: pumpAborted}
+			}
+			if repair != nil && repair.takeRetryPending() {
+				return pumpResult{usage: usage, outcome: pumpRetry, reason: dsmlUnrecoverableMessage}
+			}
+			trace.completeResponse()
+			return pumpResult{usage: usage, outcome: pumpDone}
 		}
 	}
 }
