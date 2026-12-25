@@ -636,15 +636,19 @@
     const usedPercent = Number(window.used_percent || 0);
     const hasLimit = window.has_limit === true || limit > 0;
     const percentText = `${usedPercent.toFixed(1)}%`;
+    const remainingPercent = Math.max(0, Math.min(100, 100 - usedPercent));
+    const track = `<div class="quota-track"><div class="quota-fill ${usedPercent >= 90 ? "low" : ""}" style="width:${remainingPercent}%"></div></div>`;
     if (!hasLimit) {
       return `<div class="quota-window">
         <div class="quota-window-head"><span>${escapeHTML(quotaWindowLabel(window.name))}</span><span class="quota-window-value">${escapeHTML(percentText)}</span></div>
+        ${track}
         <div class="sub">${escapeHTML(t("重置 {0}", quotaDateText(window.reset_at)))}</div>
       </div>`;
     }
     const usage = t("已用 {0} / {1} {2} · {3}%", used.toFixed(2), limit.toFixed(2), currency, usedPercent.toFixed(1));
     return `<div class="quota-window" title="${escapeHTML(usage)}">
       <div class="quota-window-head"><span>${escapeHTML(quotaWindowLabel(window.name))}</span><span class="quota-window-value">${escapeHTML(`${remaining.toFixed(2)} ${currency}`)}</span></div>
+      ${track}
       <div class="sub">${escapeHTML(t("{0} · 重置 {1}", percentText, quotaDateText(window.reset_at)))}</div>
     </div>`;
   }

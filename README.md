@@ -154,7 +154,7 @@ Go 测试与对应实现放在同一目录。`build/`、`dist/` 和 `archives/` 
 ```sh
 CGO_ENABLED=1 GOAMD64=v1 CGO_CFLAGS="-O2 -g -march=x86-64" \
   go build -trimpath -buildvcs=false -buildmode=c-shared \
-  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.19" \
+  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.20" \
   -o build/mistral-bridge-comum.so ./cmd/mistral-bridge
 ```
 
@@ -171,11 +171,11 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
 推送到 `main` 会执行测试、检查、Ubuntu amd64 / arm64 构建及动态库加载验证，并生成保留 14 天的 `mistral-bridge-comum-dev-<commit>` Actions 产物。
 
-推送 `v0.5.19` 这样的数字版本 tag，会执行相同流程，并在全部通过后创建带发布说明的 **Release 草稿**。插件元数据使用 tag 中的版本号。草稿包含 Ubuntu amd64 / arm64 两个 ZIP 和 SHA-256 `checksums.txt`，ZIP 名称采用 `mistral-bridge-comum_<version>_<goos>_<goarch>.zip`，内部根目录放置对应动态库。
+推送 `v0.5.20` 这样的数字版本 tag，会执行相同流程，并在全部通过后创建带发布说明的 **Release 草稿**。插件元数据使用 tag 中的版本号。草稿包含 Ubuntu amd64 / arm64 两个 ZIP 和 SHA-256 `checksums.txt`，ZIP 名称采用 `mistral-bridge-comum_<version>_<goos>_<goarch>.zip`，内部根目录放置对应动态库。
 
 ```sh
-git tag v0.5.19
-git push origin v0.5.19
+git tag v0.5.20
+git push origin v0.5.20
 ```
 
 请将示例版本替换为本次发布版本。重跑会更新已有草稿及附件；已公开的版本受到保护。审核草稿后手动发布，商店通过 GitHub 最新发布接口发现版本。工作流使用仓库自动提供的 `GITHUB_TOKEN`。[插件商店规范](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store#release-requirements)

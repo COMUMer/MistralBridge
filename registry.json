@@ -6,7 +6,7 @@
       "name": "Mistral Bridge (COMUMer Fork)",
       "description": "Separate Mistral Bridge fork plugin with concurrent quota refresh, batch credential toggling, weekly/monthly quota windows and streaming DeepSeek DSML tool-call repair.",
       "author": "COMUMer",
-      "version": "0.5.19",
+      "version": "0.5.20",
       "repository": "https://github.com/COMUMer/MistralBridge",
       "logo": "https://raw.githubusercontent.com/COMUMer/MistralBridge/main/web/logo.png",
       "homepage": "https://github.com/COMUMer/MistralBridge",
