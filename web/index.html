@@ -82,6 +82,7 @@
 </section>
 <section id="page-keys" data-page="keys" role="tabpanel" aria-labelledby="tab-keys" hidden>
 <div class="toolbar"><input class="search" id="keySearch" type="search" aria-label="搜索凭证" placeholder="搜索凭证名称、密钥尾号或地址"><span class="count" id="keyCount">0 个凭证</span><button class="btn" id="refreshQuotas" type="button">↻ 刷新额度</button><button class="btn" id="enableAllKeys" type="button">全部启用</button><button class="btn" id="disableAllKeys" type="button">全部停用</button><button class="btn" id="batchAddKeys" type="button">批量添加凭证</button><button class="btn btn-primary" id="addKey" type="button">＋ 添加凭证</button></div>
+<div class="quota-summary" id="quotaSummary" title="按凭证直接相加；仅统计 USD 额度，同组织共享池可能重复计算。"><div class="quota-summary-item"><span class="sub">所有凭证月度剩余</span><strong id="quotaMonthlyTotal">0.00 USD</strong><span class="sub">Vibe + Studio（含已停用）</span></div><div class="quota-summary-item"><span class="sub">所有凭证周度剩余</span><strong id="quotaWeeklyTotal">0.00 USD</strong><span class="sub">优先实际周额度；百分比按月度额度 ÷ 3 换算</span></div></div>
 <div class="key-list" id="keyList"></div><p class="hint">凭证已接入 CPA 原生调度；权重、冷却及重试策略在 CPA 中配置。Vibe 与 Studio / API 分别显示月度和周度额度，同一组织的密钥共享对应额度池。</p>
 </section>
 <section id="page-models" data-page="models" role="tabpanel" aria-labelledby="tab-models" hidden>

@@ -688,11 +688,46 @@
     if (key.active_channel === "vibe" || key.active_channel === "studio") return key.active_channel;
     return preferredKeyChannel(key);
   }
-  function renderKeyQuota(key, channel) {
+  function keyPoolQuota(key, channel) {
     const kind = channel === "vibe" ? "chat" : "api";
+    return key.quotas?.[channel] || (key.quota?.kind === kind ? key.quota : null);
+  }
+  function quotaIsUSD(quota) {
+    return String(quota?.currency || "USD").toUpperCase() === "USD";
+  }
+  function monthRemainingUSD(quota) {
+    if (!quota?.available || quota.has_limit === false || !quotaIsUSD(quota)) return 0;
+    return Math.max(0, Number(quota.remaining || 0));
+  }
+  function weekRemainingUSD(quota) {
+    if (!quota?.available || !quotaIsUSD(quota)) return 0;
+    const week = (quota.windows || []).find(window => String(window?.name || "").toLowerCase() === "week");
+    if (!week) return 0;
+    if (week.has_limit === true || Number(week.limit || 0) > 0) {
+      return Math.max(0, Number(week.remaining || 0));
+    }
+    const monthlyLimit = Number(quota.limit || 0);
+    if (quota.has_limit === false || !(monthlyLimit > 0)) return 0;
+    const used = Math.max(0, Math.min(100, Number(week.used_percent || 0)));
+    return (monthlyLimit / 3) * (1 - used / 100);
+  }
+  function renderQuotaSummary() {
+    let monthly = 0, weekly = 0;
+    for (const key of snapshot.keys) {
+      for (const channel of ["vibe", "studio"]) {
+        const quota = keyPoolQuota(key, channel);
+        monthly += monthRemainingUSD(quota);
+        weekly += weekRemainingUSD(quota);
+      }
+    }
+    const format = value => `${Number(value || 0).toLocaleString(BridgeI18n.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`;
+    $("quotaMonthlyTotal").textContent = format(monthly);
+    $("quotaWeeklyTotal").textContent = format(weekly);
+  }
+  function renderKeyQuota(key, channel) {
     const channelName = channel === "vibe" ? "Vibe" : "Studio / API";
     const quotaName = channel === "vibe" ? "Vibe" : "Studio";
-    const quota = key.quotas?.[channel] || (key.quota?.kind === kind ? key.quota : null);
+    const quota = keyPoolQuota(key, channel);
     const available = quota?.available;
     const active = activeKeyChannel(key) === channel;
     const currency = quota?.currency || "";
@@ -744,6 +779,7 @@
     return label.startsWith(prefix) ? t("代理池 · {0}", label.slice(prefix.length)) : t(label);
   }
   function renderKeys() {
+    renderQuotaSummary();
     const query = $("keySearch").value.trim().toLowerCase();
     const created = value => { const time = new Date(value || 0).getTime(); return Number.isFinite(time) ? time : 0; };
     const keys = [...snapshot.keys]
