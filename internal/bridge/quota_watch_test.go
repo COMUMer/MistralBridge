@@ -195,6 +195,11 @@ func TestQuotaMonitorCheckLaunchesDueCredential(t *testing.T) {
 	if budgetCalls.Load() != 1 {
 		t.Fatalf("monitor did not launch due quota check: calls=%d", budgetCalls.Load())
 	}
+	select {
+	case <-m.wake:
+	default:
+		t.Fatal("completed monitor query did not wake the queue for refill")
+	}
 }
 
 func TestQuotaWatchForceCheckIsAsyncAndThrottled(t *testing.T) {

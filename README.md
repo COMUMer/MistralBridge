@@ -25,7 +25,7 @@ Mistral Bridge 是 CLIProxyAPI（CPA）的原生动态库插件。它对齐 Mist
 - **协议适配**。转换 assistant 思考字段、Mistral thinking/text 内容及流式增量响应，支持工具调用消息中的思考内容。
 - **DeepSeek DSML 修复**。可为指定的上游 DeepSeek 模型开启流式 DSML 工具调用恢复；默认关闭，原生 tool_calls 不重写也不重复，存在工具调用且原 `finish_reason` 为 `stop` 或空时归一为 `tool_calls`。
 - **凭证管理**。添加、编辑和测试多个 Key，批量刷新 Vibe / Studio 双池的月度与周度额度，逐个检测当前渠道额度并提示各周期重置时间，批量启用或停用凭证，切换 Vibe / Studio 使用渠道，同时设置调度优先级。Vibe 或 Studio 任一边的月度/周度额度用尽或不可用时会自动切换到另一边，额度恢复后自动切回；两边额度都确认用尽时自动停用该凭证；自动停用的凭证在重新查询额度并确认任一池可用后会自动重新启用，后台会在缓存的 `reset_at` 到期并固定延迟 2 分钟后触发查询，查询失败不会启用；手动停用的凭证不会自动启用；请求前会按缓存周期自动刷新额度。
-- **额度监控**。已启用凭证按剩余额度自适应后台刷新：额度充足时活跃凭证每 30 分钟、空闲凭证每 60 分钟检查一次；任一周期已用达到 90% 或剩余不超过 5 USD 时活跃每 5 分钟、空闲每 15 分钟；已用达到 98% 或剩余不超过 1 USD 时活跃每 2 分钟、空闲每 5 分钟。凭证超过 60 分钟没有请求视为空闲；查询失败按 5、10、30 分钟退避。后台每 30 秒扫描，最多 4 个并发查询。收到 Mistral 的 429、402 或包含额度/余额/限额关键词的错误时，会异步重新核实对应凭证，只有真实查询确认两边耗尽才自动停用。
+- **额度监控**。已启用凭证按剩余额度自适应后台刷新：额度充足时活跃凭证每 30 分钟、空闲凭证每 60 分钟检查一次；任一周期已用达到 90% 或剩余不超过 5 USD 时活跃每 5 分钟、空闲每 15 分钟；已用达到 98% 或剩余不超过 1 USD 时活跃每 2 分钟、空闲每 5 分钟。凭证超过 60 分钟没有请求视为空闲；查询失败按 5、10、30 分钟退避。后台每 30 秒扫描，最多 8 个并发查询，完成一个后立即补位，不等待下一轮扫描。收到 Mistral 的 429、402 或包含额度/余额/限额关键词的错误时，会异步重新核实对应凭证，只有真实查询确认两边耗尽才自动停用。
 - **模型映射**。拉取上游目录，自定义客户端模型名和思考强度映射。启用、禁用或修改映射后同步到 CPA 模型列表。
 - **历史统计**。独立保存按 UTC 日期、模型和凭证汇总的累计用量，清理明细不影响历史。支持日志条数、天数及容量设置，并可通过请求数悬停查看升级或降级期间的历史完整性。[统计与升降级说明](docs/history-statistics.md)
 - **请求日志**。按模型、结果、凭证、思考强度和时间范围筛选，汇总请求数、Token、缓存命中率及生成速率。
@@ -154,7 +154,7 @@ Go 测试与对应实现放在同一目录。`build/`、`dist/` 和 `archives/` 
 ```sh
 CGO_ENABLED=1 GOAMD64=v1 CGO_CFLAGS="-O2 -g -march=x86-64" \
   go build -trimpath -buildvcs=false -buildmode=c-shared \
-  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.16" \
+  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.17" \
   -o build/mistral-bridge-comum.so ./cmd/mistral-bridge
 ```
 
@@ -171,11 +171,11 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
 推送到 `main` 会执行测试、检查、Ubuntu amd64 / arm64 构建及动态库加载验证，并生成保留 14 天的 `mistral-bridge-comum-dev-<commit>` Actions 产物。
 
-推送 `v0.5.16` 这样的数字版本 tag，会执行相同流程，并在全部通过后创建带发布说明的 **Release 草稿**。插件元数据使用 tag 中的版本号。草稿包含 Ubuntu amd64 / arm64 两个 ZIP 和 SHA-256 `checksums.txt`，ZIP 名称采用 `mistral-bridge-comum_<version>_<goos>_<goarch>.zip`，内部根目录放置对应动态库。
+推送 `v0.5.17` 这样的数字版本 tag，会执行相同流程，并在全部通过后创建带发布说明的 **Release 草稿**。插件元数据使用 tag 中的版本号。草稿包含 Ubuntu amd64 / arm64 两个 ZIP 和 SHA-256 `checksums.txt`，ZIP 名称采用 `mistral-bridge-comum_<version>_<goos>_<goarch>.zip`，内部根目录放置对应动态库。
 
 ```sh
-git tag v0.5.16
-git push origin v0.5.16
+git tag v0.5.17
+git push origin v0.5.17
 ```
 
 请将示例版本替换为本次发布版本。重跑会更新已有草稿及附件；已公开的版本受到保护。审核草稿后手动发布，商店通过 GitHub 最新发布接口发现版本。工作流使用仓库自动提供的 `GITHUB_TOKEN`。[插件商店规范](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store#release-requirements)

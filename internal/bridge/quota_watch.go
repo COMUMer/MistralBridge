@@ -15,7 +15,7 @@ const (
 	quotaPollCriticalInterval     = 2 * time.Minute
 	quotaPollCriticalIdleInterval = 5 * time.Minute
 	quotaPollIdleAfter            = 60 * time.Minute
-	quotaPollMaxConcurrent        = 4
+	quotaPollMaxConcurrent        = 8
 	quotaPollLowPercent           = 90.0
 	quotaPollLowRemaining         = 5.0
 	quotaPollCriticalPercent      = 98.0
@@ -264,7 +264,15 @@ func quotaRefreshFailed(key apiKey) bool {
 }
 
 func (m *quotaMonitor) run(keyID string) {
-	defer func() { <-m.slots }()
+	defer func() {
+		<-m.slots
+		// Wake the monitor immediately so a due queue can refill this slot
+		// instead of waiting for the next 30-second scan.
+		select {
+		case m.wake <- struct{}{}:
+		default:
+		}
+	}()
 	key, err := refreshKeyQuotas(keyID, true, "")
 	finished := time.Now()
 	m.mu.Lock()
