@@ -1047,7 +1047,27 @@
       else await publishModels();
     });
   });
+  $("batchKeyForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!$("batchSecrets").value.trim()) { setError($("batchKeyError"), "请输入至少一个 API Key"); return; }
+    await busy(form.querySelector('[type="submit"]'), async () => {
+      $("batchKeyError").textContent = "";
+      let result;
+      try { result = await api("/keys/batch", jsonOptions("POST", { keys: $("batchSecrets").value })); }
+      catch (error) { setError($("batchKeyError"), error.message); return; }
+      form.reset(); $("batchKeyDialog").close();
+      await loadState(false);
+      let message = t("已添加 {0} 个凭证", Number(result.added || 0));
+      if (result.skipped) message += t("，跳过 {0} 个重复项", Number(result.skipped));
+      notify(message);
+    });
+  });
   $("addKey").addEventListener("click", () => openKey());
+  $("batchAddKeys").addEventListener("click", () => {
+    $("batchKeyForm").reset(); $("batchKeyError").textContent = "";
+    $("batchKeyDialog").showModal(); $("batchSecrets").focus();
+  });
   $("addModel").addEventListener("click", () => openMapping());
   $("debugModeToggle").addEventListener("click", event => {
     const enabled = !snapshot.debug_mode;

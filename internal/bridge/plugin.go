@@ -28,7 +28,7 @@ const (
 )
 
 // Release builds set this to the tag version with -ldflags -X.
-var pluginVersion = "0.5.20"
+var pluginVersion = "0.5.21"
 
 var pluginLogoURI = "data:image/png;base64," + base64.StdEncoding.EncodeToString(web.Logo)
 
@@ -343,6 +343,7 @@ func managementRoutes() []map[string]string {
 		{"GET", pluginRoutePrefix + "/request-edit/debug-records"},
 		{"GET", pluginRoutePrefix + "/request-edit/debug-record"},
 		{"POST", pluginRoutePrefix + "/keys"},
+		{"POST", pluginRoutePrefix + "/keys/batch"},
 		{"PATCH", pluginRoutePrefix + "/keys"},
 		{"POST", pluginRoutePrefix + "/keys/quota"},
 		{"POST", pluginRoutePrefix + "/keys/quota/check"},
@@ -412,6 +413,8 @@ func routeManagement(raw []byte) ([]byte, error) {
 		return queryPreviewDebugRecords(req.Query)
 	case method == http.MethodGet && path == "/request-edit/debug-record":
 		return importPreviewDebugRecord(req.Query)
+	case method == http.MethodPost && path == "/keys/batch":
+		return addKeysBatch(req.Body)
 	case method == http.MethodPost && path == "/keys":
 		return saveKey(req.Body, false)
 	case method == http.MethodPatch && path == "/keys":
