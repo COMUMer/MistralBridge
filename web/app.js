@@ -754,20 +754,29 @@
       const sourceName = source === "chat" ? "Vibe Key" : source === "api" ? "Studio Key" : source ? t("其他来源（{0}）", source) : t("待查询");
       const active = activeKeyChannel(key);
       const autoFallback = preferred !== "" && active !== "" && active !== preferred;
-      const channelNote = autoFallback
-        ? (preferred === "vibe" ? t("Vibe 额度已用尽或无额度，已自动切换到 Studio。") : t("Studio 额度已用尽或无额度，已自动切换到 Vibe。"))
-        : active === "studio" && source === "chat" ? t("Studio 渠道使用上游默认计费；Vibe 来源 Key 仍可能扣 Vibe 池。") : "";
-      const channelName = active === "vibe" ? "Vibe" : active === "studio" ? "Studio / API" : t("待识别，可手动选择");
+      const channelNote = key.enabled
+        ? autoFallback
+          ? (preferred === "vibe" ? t("Vibe 额度已用尽或无额度，已自动切换到 Studio。") : t("Studio 额度已用尽或无额度，已自动切换到 Vibe。"))
+          : active === "studio" && source === "chat" ? t("Studio 渠道使用上游默认计费；Vibe 来源 Key 仍可能扣 Vibe 池。") : ""
+        : "";
       const refreshing = refreshingAll || refreshingKeys.has(key.id);
-      const url = key.base_url || "https://api.mistral.ai/v1";
+      const defaultUrl = "https://api.mistral.ai/v1";
+      const url = key.base_url || defaultUrl;
+      const showUrl = url.replace(/\/+$/, "") !== defaultUrl;
       const statusText = key.enabled ? t("已启用") : key.auto_disabled ? t("额度自动停用") : t("已停用");
+      const priority = Number(key.priority || 0);
+      const proxyText = proxyLabel(key);
+      const meta = [];
+      if (priority !== 0) meta.push(`<span class="badge">${t("优先级 {0}", priority)}</span>`);
+      if (proxyText !== t("CPA 全局配置")) meta.push(`<span class="badge" title="${escapeHTML(t(key.proxy_address || ""))}">${escapeHTML(proxyText)}</span>`);
+      const showSource = key.enabled && (key.channel || "auto") === "auto";
       return `<article class="key-card${key.enabled ? "" : " disabled"}">
-        <div class="key-head"><div class="key-name">${escapeHTML(key.label)}<span class="badge ${key.enabled ? "success" : "error"}">${statusText}</span></div><button class="switch" role="switch" aria-checked="${key.enabled}" aria-label="${escapeHTML(statusText)}" data-toggle-key="${escapeHTML(key.id)}" type="button"><span class="switch-track"></span></button></div>
-        <div class="key-ident"><span class="sub mono">${escapeHTML(key.masked)}</span><span class="sub mono key-url" title="${escapeHTML(url)}">${escapeHTML(url)}</span></div>
-        <div class="key-meta"><span class="badge">${t("优先级 {0}", Number(key.priority || 0))}</span><span class="badge" title="${escapeHTML(t(key.proxy_address || ""))}">${escapeHTML(proxyLabel(key))}</span></div>
+        <div class="key-head"><div class="key-name">${escapeHTML(key.label)}${key.enabled ? "" : `<span class="badge error">${statusText}</span>`}</div><button class="switch" role="switch" aria-checked="${key.enabled}" aria-label="${escapeHTML(statusText)}" data-toggle-key="${escapeHTML(key.id)}" type="button"><span class="switch-track"></span></button></div>
+        <div class="key-ident"><span class="sub mono">${escapeHTML(key.masked)}</span>${showUrl ? `<span class="sub mono key-url" title="${escapeHTML(url)}">${escapeHTML(url)}</span>` : ""}</div>
+        ${meta.length ? `<div class="key-meta">${meta.join("")}</div>` : ""}
         <div class="key-quotas">${renderKeyQuota(key, "vibe")}${renderKeyQuota(key, "studio")}</div>
-        <div class="key-channel"><div class="sub channel-summary"><span>${t("创建来源：{0}", escapeHTML(sourceName))}</span><span>${t("当前请求渠道：")}<strong>${escapeHTML(channelName)}</strong>${key.enabled ? "" : t("（凭证已停用）")}</span></div>${channelNote ? `<div class="sub channel-note">${channelNote}</div>` : ""}<div class="segments" role="group" aria-label="${escapeHTML(t("{0} 的使用渠道", key.label))}" title="${escapeHTML(t("Vibe 或 Studio 额度用尽时会自动切换到另一边；两边都没有额度时自动停用凭证。"))}">${[["auto", t("按来源")], ["vibe", "Vibe"], ["studio", "Studio / API"]].map(([channel, label]) => `<button type="button" data-channel-key="${escapeHTML(key.id)}" data-channel="${channel}" aria-pressed="${(key.channel || "auto") === channel}" title="${label}" ${switchingKeys.has(key.id) ? "disabled" : ""}>${label}</button>`).join("")}</div></div>
-        <div class="key-actions"><button class="btn small" data-quota-key="${escapeHTML(key.id)}" type="button" ${refreshing ? "disabled" : ""}>${refreshing ? t("刷新中…") : t("↻ 额度")}</button><button class="btn small" data-quota-check="${escapeHTML(key.id)}" type="button" title="${escapeHTML(t("检测额度是否超限"))}" ${refreshing ? "disabled" : ""}>${t("测额度")}</button><button class="btn small" data-test-key="${escapeHTML(key.id)}" type="button">${t("测试")}</button><button class="btn small" data-edit-key="${escapeHTML(key.id)}" type="button">${t("编辑")}</button><button class="btn small btn-danger" data-delete-key="${escapeHTML(key.id)}" type="button">${t("删除")}</button></div>
+        <div class="key-channel">${showSource ? `<div class="sub channel-summary"><span>${t("创建来源：{0}", escapeHTML(sourceName))}</span></div>` : ""}${channelNote ? `<div class="sub channel-note">${channelNote}</div>` : ""}<div class="segments" role="group" aria-label="${escapeHTML(t("{0} 的使用渠道", key.label))}" title="${escapeHTML(t("Vibe 或 Studio 额度用尽时会自动切换到另一边；两边都没有额度时自动停用凭证。"))}">${[["auto", t("按来源")], ["vibe", "Vibe"], ["studio", "Studio / API"]].map(([channel, label]) => `<button type="button" data-channel-key="${escapeHTML(key.id)}" data-channel="${channel}" aria-pressed="${(key.channel || "auto") === channel}" title="${label}" ${switchingKeys.has(key.id) ? "disabled" : ""}>${label}</button>`).join("")}</div></div>
+        <div class="key-actions"><button class="btn small" data-quota-check="${escapeHTML(key.id)}" type="button" title="${escapeHTML(t("检测额度是否超限"))}" ${refreshing ? "disabled" : ""}>${t("测额度")}</button><button class="btn small" data-edit-key="${escapeHTML(key.id)}" type="button">${t("编辑")}</button><details class="key-more-menu"><summary class="btn small key-more-toggle" aria-label="${escapeHTML(t("更多操作"))}" title="${escapeHTML(t("更多操作"))}">⋯</summary><div class="key-more-items"><button class="btn small" data-quota-key="${escapeHTML(key.id)}" type="button" ${refreshing ? "disabled" : ""}>${refreshing ? t("刷新中…") : t("刷新额度")}</button><button class="btn small" data-test-key="${escapeHTML(key.id)}" type="button">${t("测试连接")}</button><button class="btn small btn-danger" data-delete-key="${escapeHTML(key.id)}" type="button">${t("删除")}</button></div></details></div>
       </article>`;
     }).join("") : `<div class="panel empty"><strong>${t("暂无匹配凭证")}</strong>${t("添加 Mistral API Key 后即可配置模型。")}</div>`;
   }
@@ -1165,6 +1174,8 @@
     const button = event.target.closest("button, .quota-pool[data-channel-key]");
     if (!button || button.disabled || button.getAttribute("aria-disabled") === "true") return;
     const data = button.dataset;
+    const openMenu = button.closest(".key-more-menu");
+    if (openMenu) openMenu.removeAttribute("open");
     if (data.close) $(data.close).close();
     if (data.view) showView(data.view);
     if (data.debugLog) busy(button, () => openDebugLog(data.debugLog));
@@ -1223,6 +1234,14 @@
     if (data.jsonOutputMode) setPreviewResultMode(data.jsonOutputMode);
     if (data.jsonExpand) jsonViews.get(data.jsonExpand)?.expandAll();
     if (data.jsonCollapse) jsonViews.get(data.jsonCollapse)?.collapseAll();
+  });
+  document.addEventListener("click", event => {
+    if (event.target.closest(".key-more-menu")) return;
+    document.querySelectorAll(".key-more-menu[open]").forEach(menu => menu.removeAttribute("open"));
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    document.querySelectorAll(".key-more-menu[open]").forEach(menu => menu.removeAttribute("open"));
   });
   BridgeI18n.start(() => {
     if (snapshot.request_edit) {

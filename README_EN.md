@@ -157,7 +157,7 @@ Use Go 1.26.11 and a C compiler for the target platform. On Linux amd64, run the
 ```sh
 CGO_ENABLED=1 GOAMD64=v1 CGO_CFLAGS="-O2 -g -march=x86-64" \
   go build -trimpath -buildvcs=false -buildmode=c-shared \
-  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.18" \
+  -ldflags="-s -w -X github.com/RzMY/MistralBridge/internal/bridge.pluginVersion=0.5.19" \
   -o build/mistral-bridge-comum.so ./cmd/mistral-bridge
 ```
 
@@ -174,11 +174,11 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
 A push to `main` runs checks, tests, Ubuntu amd64 / arm64 builds, and dynamic-library loading checks. The resulting `mistral-bridge-comum-dev-<commit>` Actions artifact is retained for 14 days.
 
-Pushing a numeric version tag such as `v0.5.18` runs the same pipeline and creates a **Release draft** with generated notes after all checks pass. The tag sets the embedded plugin version. The draft includes two Ubuntu ZIPs and SHA-256 `checksums.txt`. Asset names follow `mistral-bridge-comum_<version>_<goos>_<goarch>.zip`, with the corresponding dynamic library at the ZIP root.
+Pushing a numeric version tag such as `v0.5.19` runs the same pipeline and creates a **Release draft** with generated notes after all checks pass. The tag sets the embedded plugin version. The draft includes two Ubuntu ZIPs and SHA-256 `checksums.txt`. Asset names follow `mistral-bridge-comum_<version>_<goos>_<goarch>.zip`, with the corresponding dynamic library at the ZIP root.
 
 ```sh
-git tag v0.5.18
-git push origin v0.5.18
+git tag v0.5.19
+git push origin v0.5.19
 ```
 
 Replace the example version with the version you intend to release. Reruns update existing drafts and attachments, while published releases are protected. Review and publish the draft when ready. The store discovers versions through GitHub's latest-release API. The workflow uses the repository's automatic `GITHUB_TOKEN`. [Plugin store requirements](https://github.com/router-for-me/CLIProxyAPI-Plugins-Store#release-requirements)

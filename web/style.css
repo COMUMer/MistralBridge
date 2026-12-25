@@ -102,7 +102,13 @@ tbody tr:hover { background:color-mix(in srgb,var(--soft) 55%,transparent); }
 .key-card .switch-track { width:27px; height:16px; padding:2px; }
 .key-card .switch[aria-checked="true"] .switch-track::after { transform:translateX(11px); }
 .key-card .btn.small { min-height:22px; padding:2px 5px; font-size:9px; }
-.key-card .btn.small:last-child { margin-left:auto; }
+.key-more-menu { position:relative; flex:0 0 auto; margin-left:auto; }
+.key-more-toggle { list-style:none; cursor:pointer; min-width:26px; }
+.key-more-toggle::-webkit-details-marker { display:none; }
+.key-more-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.key-more-menu[open] .key-more-toggle { background:var(--soft); }
+.key-more-items { position:absolute; right:0; bottom:calc(100% + 4px); z-index:20; display:flex; flex-direction:column; gap:3px; min-width:114px; padding:5px; border:1px solid var(--line); border-radius:6px; background:var(--surface); box-shadow:0 6px 18px color-mix(in srgb,var(--ink) 15%,transparent); }
+.key-card .key-more-items .btn.small { width:100%; justify-content:flex-start; min-height:24px; padding:3px 7px; font-size:10px; }
 .key-card .quota-pool { padding:6px; border-radius:6px; }
 .key-card .quota-title { font-size:9px; line-height:1.2; gap:1px 2px; flex-wrap:nowrap; overflow:hidden; }
 .key-card .quota-title span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
