@@ -107,6 +107,7 @@ func (s *completionScheduler) prepare(settings pluginState, req rpcExecutorReque
 	if model.KeyID != "" && model.KeyID != key.ID {
 		return scheduledCompletion{}, &statusError{404, "Selected CPA credential is not bound to this model"}
 	}
+	noteQuotaUsage(key.ID)
 	key = refreshAutoQuotaForRequest(key, req.HostCallbackID)
 	if key.Quotas != nil && bothQuotaPoolsExhausted(key.Quotas, time.Now()) {
 		return scheduledCompletion{}, &statusError{Status: http.StatusTooManyRequests, Message: "Mistral Vibe and Studio quotas are exhausted"}

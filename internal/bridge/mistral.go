@@ -94,6 +94,9 @@ func performCompletion(ctx context.Context, req rpcExecutorRequest, trace *reque
 		return nil, nil, &statusError{Status: 502, Message: "Invalid response from HTTP bridge"}
 	}
 	trace.captureResponse(response.StatusCode, response.Headers, response.Body, true)
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		triggerQuotaVerification(prepared.key.ID, response.StatusCode, response.Body)
+	}
 	if response.StatusCode == http.StatusTooManyRequests {
 		limited := nativeUpstreamError(response.StatusCode, response.Headers, response.Body)
 		prepared.reservation.finish(map[string]int{"total_tokens": 0})
@@ -139,6 +142,9 @@ func performCompletionStream(ctx context.Context, req rpcExecutorRequest, trace 
 		return nil, &statusError{Status: 502, Message: "Mistral streaming request failed"}
 	}
 	trace.captureResponseHead(stream.StatusCode, stream.Headers)
+	if stream.StatusCode < 200 || stream.StatusCode > 299 {
+		triggerQuotaVerification(prepared.key.ID, stream.StatusCode, stream.Body)
+	}
 	var limited error
 	if stream.StatusCode == http.StatusTooManyRequests {
 		limited = nativeUpstreamError(stream.StatusCode, stream.Headers, stream.Body)
@@ -173,7 +179,7 @@ func performCompletionStream(ctx context.Context, req rpcExecutorRequest, trace 
 	if repair != nil {
 		retry = &streamRetry{
 			ctx: ctx, request: upstreamReq, proxyURL: prepared.proxyURL, body: body,
-			config: settings.DSMLRepair, model: prepared.model.UpstreamModel,
+			config: settings.DSMLRepair, model: prepared.model.UpstreamModel, keyID: prepared.key.ID,
 		}
 	}
 	go relayStream(req, stream, trace, repair, retry, prepared.reservation)
@@ -264,6 +270,7 @@ type streamRetry struct {
 	body     []byte
 	config   *dsmlRepairConfig
 	model    string
+	keyID    string
 	attempts int
 }
 
@@ -283,6 +290,7 @@ func (r *streamRetry) next(visible string) (upstreamStreamResponse, *dsmlStreamR
 		return upstreamStreamResponse{}, nil, err
 	}
 	if stream.StatusCode < 200 || stream.StatusCode > 299 {
+		triggerQuotaVerification(r.keyID, stream.StatusCode, stream.Body)
 		stream.close(request.HostCallbackID)
 		return upstreamStreamResponse{}, nil, errors.New("Mistral 续写请求被上游拒绝")
 	}

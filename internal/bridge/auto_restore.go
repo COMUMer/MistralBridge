@@ -43,7 +43,13 @@ func startAutoRestoreLoop() {
 				if !autoRestoreDataReady() {
 					continue
 				}
+				quotaWatch.check(currentState(), now)
 				checkDueAutoDisabledKeys(now, attempts)
+			case <-quotaWatch.wake:
+				if !autoRestoreDataReady() {
+					continue
+				}
+				quotaWatch.check(currentState(), time.Now())
 			case <-cancel:
 				return
 			}
