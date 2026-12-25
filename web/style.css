@@ -76,6 +76,8 @@ tbody tr:hover { background:color-mix(in srgb,var(--soft) 55%,transparent); }
 .debug-mode-group .switch { color:var(--ink); }
 .key-list { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; margin-top:14px; align-items:start; }
 .key-card { display:flex; flex-direction:column; gap:6px; min-width:0; border:1px solid var(--line); border-radius:8px; padding:9px; background:var(--surface); }
+.key-card.disabled { border-color:color-mix(in srgb,var(--danger) 65%,var(--line)); background:color-mix(in srgb,var(--danger) 8%,var(--surface)); box-shadow:inset 3px 0 0 color-mix(in srgb,var(--danger) 80%,transparent); }
+.key-card.disabled .key-name { color:color-mix(in srgb,var(--danger) 72%,var(--ink)); }
 .key-head { display:flex; align-items:flex-start; justify-content:space-between; gap:4px; }
 .key-ident { display:flex; align-items:baseline; flex-wrap:wrap; gap:1px 5px; min-width:0; }
 .key-ident .sub { margin-top:0; }
